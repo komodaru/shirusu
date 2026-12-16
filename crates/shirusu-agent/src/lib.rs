@@ -248,14 +248,67 @@ struct ThreadSlotState {
 
 static NEXT_AGENT_ID: AtomicU64 = AtomicU64::new(1);
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ManagedWait {
+    Unspent,
+    Deferred(DeferredWait),
+    Spent,
+}
+
+// A denied Loader Lock probe backs off by missed attempts, not by holding
+// the thread. Probe again immediately after the first refusal, then at
+// strides 2, 4 and at most 8. An unavailable manager does not age the budget.
+const MANAGED_DEFERRED_MAX_PROBE_STRIDE: u8 = 8;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct DeferredWait {
+    request: adoption::RequestIdentity,
+    probe_at: u64,
+    stride: u8,
+}
+
+impl DeferredWait {
+    fn new(request: adoption::RequestIdentity) -> Self {
+        Self { request, probe_at: 0, stride: 1 }
+    }
+
+    fn due(self, misses: u64) -> bool {
+        misses >= self.probe_at
+    }
+
+    fn denied(self, misses: u64) -> Self {
+        Self {
+            probe_at: misses.saturating_add(u64::from(self.stride)),
+            stride: (self.stride * 2).min(MANAGED_DEFERRED_MAX_PROBE_STRIDE),
+            ..self
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct NoSlotMemo {
+    agent: u64,
+    tid: u64,
+    epoch: u64,
+    misses: u64,
+    // Only a queued request that could not safely wait qualifies for an
+    // early retry; an exhausted request table keeps the ordinary throttle.
+    managed_wait: ManagedWait,
+}
+
+impl NoSlotMemo {
+    fn matches(self, agent: u64, tid: u64) -> bool {
+        self.agent == agent && self.tid == tid
+    }
+}
+
 thread_local! {
     /// OS スレッドごとに「直前に使った書き手」を 1 件だけキャッシュする。
     /// 借用は取得・格納の瞬間と、キャッシュ経由の 1 回の記録の間だけ。
     static TLS_STATE: TlsCache = const { TlsCache(RefCell::new(None)) };
-    /// Slot を取れなかったスレッドの否定キャッシュ (P1-1):
-    /// (agent id, thread id, 失敗時の free epoch, 以後の欠落数)。
+    /// Slot を取れなかったスレッドの否定キャッシュ (P1-1)。
     /// 空きが出る (epoch が進む) まで登録表と Slot の走査を繰り返さない。
-    static NO_SLOT: Cell<(u64, u64, u64, u64)> = const { Cell::new((0, 0, 0, 0)) };
+    static NO_SLOT: Cell<Option<NoSlotMemo>> = const { Cell::new(None) };
 }
 
 /// 否定キャッシュ中でも、この回数ごとに 1 回は取得をやり直す。
@@ -534,8 +587,8 @@ impl Agent {
             Registration::Managed => self.state_for_managed(thread_id)?,
         };
         let _ = NO_SLOT.try_with(|c| {
-            if c.get().0 == self.id && c.get().1 == thread_id {
-                c.set((0, 0, 0, 0));
+            if c.get().is_some_and(|p| p.matches(self.id, thread_id)) {
+                c.set(None);
             }
         });
         TLS_STATE
@@ -552,62 +605,155 @@ impl Agent {
     }
 
     /// 管理モードの取得: 自分宛ての Ring を受け取るか、要求を置く。ロックも
-    /// 登録表も使わない (確保もしない)。初めて要求したときだけ
+    /// 登録表も使わない (確保もしない)。最初に安全に待てる要求だけ
     /// [`MANAGED_FIRST_WAIT`] まで待つ。待つのは自分宛ての口の状態だけで、
     /// 何も握らないので、ここで強制終了されても他のスレッドは止まらない。
     fn state_for_managed(&self, thread_id: u64) -> Option<Arc<ThreadSlotState>> {
+        self.state_for_managed_when(thread_id, Self::loader_allows_managed_wait)
+    }
+
+    fn state_for_managed_when(
+        &self,
+        thread_id: u64,
+        mut loader_allows_wait: impl FnMut() -> bool,
+    ) -> Option<Arc<ThreadSlotState>> {
         let epoch = self.adoption_epoch.load(Ordering::Acquire);
         let prior = NO_SLOT
             .try_with(Cell::get)
             .ok()
-            .filter(|&(agent, tid, _, _)| agent == self.id && tid == thread_id);
-        let target = adoption::AdoptTid::new(thread_id)
-            .zip(ThreadKey::current().and_then(|k| adoption::RequesterKey::from_bits(k.to_bits())));
-        let attempt = match prior {
-            None => true,
-            Some((_, _, seen, misses)) => {
-                seen != epoch || misses.is_multiple_of(NO_SLOT_RETRY_INTERVAL)
-            }
+            .flatten()
+            .filter(|p| p.matches(self.id, thread_id));
+        let mut wait = prior.map_or(ManagedWait::Unspent, |p| p.managed_wait);
+        let misses = prior.map_or(0, |p| p.misses);
+        let normally_due = prior.is_none_or(|p| {
+            p.epoch != epoch || misses.is_multiple_of(NO_SLOT_RETRY_INTERVAL)
+        });
+        let pending_identity = |request| {
+            #[cfg(test)]
+            tests::count_managed_work(2);
+            self.adoptions.pending_identity(request)
         };
-        if let (true, Some((t, key))) = (attempt, target) {
-            if let Some(state) = self.take_live(t, key) {
-                return Some(state);
+        // The normal retry path is unchanged. Only a still-live queued
+        // identity may bypass it for the first safe bounded wait.
+        let deferred = match wait {
+            ManagedWait::Deferred(w)
+                if !normally_due && w.due(misses) && self.manager_running.load(Ordering::Acquire) =>
+            {
+                Some(w.request)
             }
-            let placed = self.adoptions.request(t, key);
-            if placed {
-                self.wake_manager();
+            _ => None,
+        };
+        if let Some((t, key)) = adoption::AdoptTid::new(thread_id).and_then(|tid| {
+            if !normally_due && deferred.is_none() {
+                return None;
             }
-            if placed && prior.is_none() && self.may_wait_for_manager() {
-                let deadline = std::time::Instant::now() + MANAGED_FIRST_WAIT;
-                // A pass that starts after this point sees the request.
-                let seen_by = self.manager_passes.load(Ordering::Acquire) + 2;
-                let mut spins = 0u32;
-                loop {
-                    if let Some(state) = self.take_live(t, key) {
-                        return Some(state);
+            #[cfg(test)]
+            tests::count_managed_work(0);
+            match ThreadKey::current().and_then(|k| adoption::RequesterKey::from_bits(k.to_bits())) {
+                Some(key) => Some((tid, key)),
+                None => {
+                    if matches!(wait, ManagedWait::Deferred(_)) {
+                        wait = ManagedWait::Unspent;
                     }
-                    if std::time::Instant::now() >= deadline
-                        || self.manager_passes.load(Ordering::Acquire) >= seen_by
-                    {
-                        // Timed out, or a whole pass saw the request and built
-                        // nothing (no free Slot): one last look, then missing.
-                        if let Some(state) = self.take_live(t, key) {
+                    None
+                }
+            }
+        }) {
+            // The ordinary nonblocking adoption remains legal even if the
+            // Loader Lock is held. A deferred bypass needs a fresh guard
+            // before it claims the exact queued identity or enters the wait.
+            if deferred.is_none() {
+                #[cfg(test)]
+                tests::count_managed_work(1);
+                if let Some(state) = self.take_live(t, key) {
+                    return Some(state);
+                }
+            }
+            let request = match deferred {
+                Some(request) => (key == request.key && pending_identity(request))
+                    .then_some(request),
+                None => {
+                    #[cfg(test)]
+                    tests::count_managed_work(1);
+                    self.adoptions.request_identity(t, key)
+                }
+
+            };
+            if let Some(request) = request {
+                let budget = match wait {
+                    ManagedWait::Deferred(w) if w.request == request => Some(w),
+                    ManagedWait::Unspent if prior.is_none() => Some(DeferredWait::new(request)),
+                    _ => None,
+                };
+                self.wake_manager();
+                let probe_due = budget.is_some_and(|w| w.due(misses))
+                    && self.manager_running.load(Ordering::Acquire)
+                    && pending_identity(request);
+                // All wake/identity work precedes this one fail-closed probe.
+                // Never cache a permission to wait across Detour calls.
+                let safe = probe_due && loader_allows_wait();
+                let pending = budget.filter(|_| pending_identity(request));
+                if safe && pending.is_some() {
+                    wait = ManagedWait::Spent;
+                    let deadline = std::time::Instant::now() + MANAGED_FIRST_WAIT;
+                    // A pass that starts after this point sees the request.
+                    let seen_by = self.manager_passes.load(Ordering::Acquire) + 2;
+                    let mut spins = 0u32;
+                    let take = || {
+                        #[cfg(test)]
+                        tests::count_managed_work(3);
+                        self.adoptions
+                            .take_identity(request)
+                            .filter(|state| !state.retired.load(Ordering::Acquire))
+                    };
+                    loop {
+                        if let Some(state) = take() {
                             return Some(state);
                         }
-                        break;
+                        if !pending_identity(request) {
+                            break; // Cleared, retired or replaced: do not wait on the new occupant.
+                        }
+                        if std::time::Instant::now() >= deadline
+                            || self.manager_passes.load(Ordering::Acquire) >= seen_by
+                        {
+                            // Timed out, or a whole pass saw the request and
+                            // built nothing (no free Slot): one last look.
+                            if let Some(state) = take() {
+                                return Some(state);
+                            }
+                            break;
+                        }
+                        spins = spins.wrapping_add(1);
+                        if spins < 64 {
+                            std::thread::yield_now();
+                        } else {
+                            std::thread::sleep(std::time::Duration::from_millis(1));
+                        }
                     }
-                    spins = spins.wrapping_add(1);
-                    if spins < 64 {
-                        std::thread::yield_now();
+                } else if let Some(budget) = pending {
+                    wait = ManagedWait::Deferred(if probe_due && !safe {
+                        budget.denied(misses)
                     } else {
-                        std::thread::sleep(std::time::Duration::from_millis(1));
-                    }
+                        budget
+                    });
+                } else if matches!(wait, ManagedWait::Deferred(_)) {
+                    wait = ManagedWait::Unspent;
                 }
+            } else if matches!(wait, ManagedWait::Deferred(_)) {
+                wait = ManagedWait::Unspent;
             }
         }
         let total = self.pool.note_missing_call();
-        let misses = prior.map_or(0, |p| p.3) + 1;
-        let _ = NO_SLOT.try_with(|c| c.set((self.id, thread_id, epoch, misses)));
+        let misses = misses + 1;
+        let _ = NO_SLOT.try_with(|c| {
+            c.set(Some(NoSlotMemo {
+                agent: self.id,
+                tid: thread_id,
+                epoch,
+                misses,
+                managed_wait: wait,
+            }));
+        });
         if misses == 1 || misses.is_multiple_of(NO_SLOT_PUBLISH_INTERVAL) {
             self.publish_missing_calls_total(total);
         }
@@ -625,15 +771,13 @@ impl Agent {
             .filter(|s| !s.retired.load(Ordering::Acquire))
     }
 
-    /// 待ってよいか: 管理スレッドがいること。Windows で Loader Lock を持つ
-    /// (持つか分からない) スレッドは待たない (管理スレッドの仕事を止めうる
-    /// ものを持ったまま待たない)。SlotPool の空き数は読まない (読みロック)。
-    fn may_wait_for_manager(&self) -> bool {
+    /// Windows で Loader Lock を持つ (持つか分からない) スレッドは待たない。
+    /// 呼出側が管理スレッドの生存を先に確認する。SlotPool の読みロックは不要。
+    fn loader_allows_managed_wait() -> bool {
         #[cfg(windows)]
-        let loader_lock = shirusu_transport_win::loader_lock_held_by_current_thread();
+        return !shirusu_transport_win::loader_lock_held_by_current_thread();
         #[cfg(not(windows))]
-        let loader_lock = false;
-        self.manager_running.load(Ordering::Acquire) && !loader_lock
+        true
     }
 
     fn wake_manager(&self) {
@@ -705,11 +849,12 @@ impl Agent {
         let no_slot = NO_SLOT
             .try_with(Cell::get)
             .ok()
-            .filter(|&(agent, tid, _, _)| agent == self.id && tid == thread_id);
-        let state = if let Some((agent, tid, failed_epoch, misses)) = no_slot {
+            .flatten()
+            .filter(|p| p.matches(self.id, thread_id));
+        let state = if let Some(memo) = no_slot {
             // Slot を持てなかったスレッド: 記録の途中なので、登録表にも Heap
             // にも触れない。別のスレッドが作った Ring を受け取れれば使う。
-            let retry = failed_epoch != epoch || misses % NO_SLOT_RETRY_INTERVAL == 0;
+            let retry = memo.epoch != epoch || memo.misses % NO_SLOT_RETRY_INTERVAL == 0;
             let adopt_tid = adoption::AdoptTid::new(thread_id);
             let adopt_key =
                 ThreadKey::current().and_then(|k| adoption::RequesterKey::from_bits(k.to_bits()));
@@ -726,8 +871,10 @@ impl Agent {
                 Some(state) if !state.retired.load(Ordering::Acquire) => state,
                 _ => {
                     let total = self.pool.note_missing_call();
-                    let misses = misses + 1;
-                    let _ = NO_SLOT.try_with(|c| c.set((agent, tid, epoch, misses)));
+                    let misses = memo.misses + 1;
+                    let _ = NO_SLOT.try_with(|c| {
+                        c.set(Some(NoSlotMemo { epoch, misses, ..memo }));
+                    });
                     if misses % NO_SLOT_PUBLISH_INTERVAL == 0 {
                         self.publish_missing_calls_total(total);
                     }
@@ -744,7 +891,15 @@ impl Agent {
             }
             self.serve_adoptions();
             let Some(state) = found else {
-                let _ = NO_SLOT.try_with(|c| c.set((self.id, thread_id, epoch, 1)));
+                let _ = NO_SLOT.try_with(|c| {
+                    c.set(Some(NoSlotMemo {
+                        agent: self.id,
+                        tid: thread_id,
+                        epoch,
+                        misses: 1,
+                        managed_wait: ManagedWait::Unspent,
+                    }));
+                });
                 let adopt_key = ThreadKey::current()
                     .and_then(|k| adoption::RequesterKey::from_bits(k.to_bits()));
                 if let (Some(t), Some(key)) = (adopt_tid, adopt_key) {
@@ -1892,6 +2047,311 @@ mod tests {
         assert_eq!(batch.events[1].descriptor.schema_id, 21);
         assert_eq!(batch.events[1].payload.len(), 0, "aborted has no args");
     }
+    #[test]
+    fn managed_miss_does_not_spend_a_later_safe_wait() {
+        use shirusu_transport::ring::RingReader;
+
+        let a = agent(1).with_registration(Registration::Managed);
+        let owner = ThreadKey::current().unwrap();
+        let tid = u64::from(owner.id());
+        // Launch with no registration manager: the first measured Enter
+        // queues a request and returns without spending the wait.
+        assert_eq!(a.record_enter(tid, 38, 1, 1, 0, b"early"), RecordResult::NoSlot);
+        assert_eq!(a.adoption_requests(), 1);
+        assert_eq!(a.pool.free_count(), 1);
+        assert!(a.set_manager_thread(std::thread::current()));
+        let epoch = a.adoption_epoch.load(Ordering::Acquire);
+
+        // Pause a real manager pass after publishing its wired grant, but
+        // before the pass increments its publication epoch.
+        let request = a.adoptions.waiting().next().unwrap();
+        let fill = a.adoptions.begin_fill(request).unwrap();
+        let offered = a.state_for_slow(tid).unwrap();
+        assert!(offered.writer.assign_owner(owner));
+        assert!(fill.offer(Arc::clone(&offered)).is_ok());
+        assert_eq!(a.pool.free_count(), 0);
+        assert_eq!(a.adoption_epoch.load(Ordering::Acquire), epoch);
+
+        // Model a held/unknown lock and then the first safe attempt, without
+        // real waits or scheduling dependence. The old negative cache would
+        // hide the grant until its epoch/periodic retry.
+        let denied_checks = Cell::new(0);
+        assert!(a.state_for_managed_when(tid, || {
+            denied_checks.set(denied_checks.get() + 1);
+            false
+        }).is_none());
+        // Immediately after its first denial the same safe call can claim.
+        let safe_checks = Cell::new(0);
+        if let Some(state) = a.state_for_managed_when(tid, || {
+            safe_checks.set(safe_checks.get() + 1);
+            true
+        }) {
+            assert_eq!(state.handle, offered.handle);
+            let input = EventInput {
+                api_id: 38,
+                schema_id: 1,
+                call_id: 1,
+                parent_call_id: 0,
+                kind: EventKind::CallLeave,
+                capture_state: CaptureState::Captured,
+                payload: b"first-safe",
+                global_order: 0,
+            };
+            assert!(matches!(
+                a.write_to(&state, &Cell::new(0), input),
+                RecordResult::Written(WriteOutcome::Published { .. })
+            ));
+        }
+        // SAFETY: only this unit test drains the locally prepared Ring.
+        let mut reader = unsafe {
+            RingReader::new(offered.region.clone(), RingConfig::new(16, 512))
+        }.unwrap();
+        let batch = reader.drain_all();
+        let phases: Vec<_> = batch.events.iter()
+            .map(|e| (e.descriptor.kind_enum(), e.descriptor.call_id)).collect();
+        assert_eq!(phases, [(Some(EventKind::CallLeave), 1)]);
+        assert_eq!((denied_checks.get(), safe_checks.get()), (1, 1));
+        assert_eq!(batch.sequence_gaps, 0);
+        assert_eq!(a.adoption_epoch.load(Ordering::Acquire), epoch);
+    }
+
+    #[test]
+    fn managed_wait_budget_is_not_reissued_if_no_slot_can_be_served() {
+        let a = agent(1).with_registration(Registration::Managed);
+        let tid = u64::from(ThreadKey::current().unwrap().id());
+        let occupied = a.begin_thread_state(tid + 1).unwrap();
+        assert_eq!(a.pool.free_count(), 0);
+        assert!(a.state_for_managed(tid).is_none());
+        assert!(a.set_manager_thread(std::thread::current()));
+        // The next attempt actually enters the one bounded wait. Without
+        // a manager pass this ends at the unchanged first-wait deadline.
+        assert!(a.state_for_managed_when(tid, || true).is_none());
+        NO_SLOT.with(|c| assert!(c.get().unwrap().managed_wait == ManagedWait::Spent));
+        assert!(a.state_for_managed_when(tid, || {
+            panic!("a failed first wait must not grant another wait before retry is due")
+        }).is_none());
+        assert_eq!(a.adoption_requests(), 1);
+        assert_eq!(occupied.handle.thread_id, tid + 1);
+    }
+
+    #[test]
+    fn deferred_wait_does_not_follow_a_reset_adoption_cell() {
+        let a = agent(1).with_registration(Registration::Managed);
+        let tkey = ThreadKey::current().unwrap();
+        let tid = u64::from(tkey.id());
+        let t = adoption::AdoptTid::new(tid).unwrap();
+        let key = adoption::RequesterKey::from_bits(tkey.to_bits()).unwrap();
+        assert!(a.state_for_managed(tid).is_none());
+        let old = NO_SLOT.with(|c| {
+            if let ManagedWait::Deferred(w) = c.get().unwrap().managed_wait {
+                w.request
+            } else {
+                panic!("first request should have queued without waiting")
+            }
+        });
+        assert!(a.adoptions.pending_identity(old));
+        a.adoptions.clear(t);
+        let replacement = a.adoptions.request_identity(t, key).unwrap();
+        assert!(!a.adoptions.pending_identity(old));
+        assert!(a.adoptions.pending_identity(replacement));
+        assert!(a.set_manager_thread(std::thread::current()));
+
+        // Reject stale identity before probing or waking the replacement.
+        assert!(a.state_for_managed_when(tid, || {
+            panic!("a stale generation does not qualify for a Loader Lock probe")
+        }).is_none());
+        NO_SLOT.with(|c| assert!(c.get().unwrap().managed_wait == ManagedWait::Unspent));
+        assert_eq!(a.serve_managed(|_, _| {}), 1);
+        assert!(a.adoptions.take_identity(old).is_none());
+        assert_eq!(a.state_for_managed(tid).unwrap().handle.thread_id, tid);
+    }
+
+    #[test]
+    fn cancellation_at_the_wait_boundary_does_not_spend_the_budget() {
+        let a = agent(1).with_registration(Registration::Managed);
+        let owner = ThreadKey::current().unwrap();
+        let tid = u64::from(owner.id());
+        let t = adoption::AdoptTid::new(tid).unwrap();
+        let key = adoption::RequesterKey::from_bits(owner.to_bits()).unwrap();
+        assert!(a.state_for_managed(tid).is_none());
+        assert!(a.set_manager_thread(std::thread::current()));
+        let checks = Cell::new(0);
+        assert!(a.state_for_managed_when(tid, || {
+            checks.set(checks.get() + 1);
+            a.adoptions.clear(t);
+            assert!(a.adoptions.request(t, key));
+            true
+        }).is_none());
+        assert_eq!(checks.get(), 1);
+        NO_SLOT.with(|c| assert!(c.get().unwrap().managed_wait == ManagedWait::Unspent));
+        assert_eq!(a.adoption_requests(), 1, "the replacement was not claimed or waited for");
+    }
+
+    thread_local! {
+        // Cached-key lookups, ordinary table operations, exact-cell
+        // pending checks, exact-cell claims. Not built into the Agent.
+        static MANAGED_WORK: Cell<[usize; 4]> = const { Cell::new([0; 4]) };
+    }
+
+    pub(super) fn count_managed_work(index: usize) {
+        MANAGED_WORK.with(|work| {
+            let mut counts = work.get();
+            counts[index] += 1;
+            work.set(counts);
+        });
+    }
+
+    fn take_managed_work() -> [usize; 4] {
+        MANAGED_WORK.with(|work| work.replace([0; 4]))
+    }
+
+    #[test]
+    fn deferred_lock_probes_wait_for_manager_and_back_off_to_eight_attempts() {
+        let a = agent(1).with_registration(Registration::Managed);
+        let owner = ThreadKey::current().unwrap();
+        let tid = u64::from(owner.id());
+        take_managed_work();
+        for _ in 0..64 {
+            assert!(a.state_for_managed_when(tid, || {
+                panic!("no Loader Lock probe while the manager is unavailable")
+            }).is_none());
+        }
+        assert_eq!(a.adoption_requests(), 1);
+        assert_eq!(take_managed_work(), [1, 2, 1, 0]);
+        assert!(a.set_manager_thread(std::thread::current()));
+        let mut probes = Vec::new();
+        for attempt in 0..64 {
+            assert!(a.state_for_managed_when(tid, || {
+                probes.push(attempt);
+                false // Model held or unknown, both are fail-closed.
+            }).is_none());
+        }
+        assert_eq!(probes, [0, 1, 3, 7, 15, 23, 31, 39, 47, 55, 63]);
+        assert_eq!(take_managed_work(), [11, 0, 33, 0]);
+        assert_eq!(a.adoption_requests(), 1);
+
+        // Keep the publication epoch unchanged but make the real Ring
+        // available. An unlock just after a capped probe sees seven bounded
+        // negative retries, then collects the exact grant on its single check.
+        let fill = a.adoptions.begin_fill(a.adoptions.waiting().next().unwrap()).unwrap();
+        let offered = a.state_for_slow(tid).unwrap();
+        assert!(offered.writer.assign_owner(owner));
+        assert!(fill.offer(Arc::clone(&offered)).is_ok());
+        for _ in 0..7 {
+            assert!(a.state_for_managed_when(tid, || {
+                panic!("no deferred probe before its due attempt")
+            }).is_none());
+        }
+        assert_eq!(take_managed_work(), [0; 4]);
+        let checks = Cell::new(0);
+        let got = a.state_for_managed_when(tid, || {
+            checks.set(checks.get() + 1);
+            true
+        }).unwrap();
+        assert_eq!(got.handle, offered.handle);
+        assert_eq!(checks.get(), 1);
+        assert_eq!(take_managed_work(), [1, 0, 3, 1]);
+    }
+
+    #[test]
+    fn normal_publication_epoch_does_not_wait_for_probe_cooldown() {
+        let a = agent(1).with_registration(Registration::Managed);
+        let owner = ThreadKey::current().unwrap();
+        let tid = u64::from(owner.id());
+        assert!(a.set_manager_thread(std::thread::current()));
+        for _ in 0..16 {
+            assert!(a.state_for_managed_when(tid, || false).is_none());
+        }
+        let cooldown = NO_SLOT.with(|c| {
+            let memo = c.get().unwrap();
+            match memo.managed_wait {
+                ManagedWait::Deferred(wait) => wait.probe_at - memo.misses,
+                _ => panic!("expected a cooled-down deferred request"),
+            }
+        });
+        assert_eq!(cooldown, 7);
+        assert_eq!(a.serve_managed(|_, _| {}), 1);
+        take_managed_work();
+        let slot = a.state_for_managed_when(tid, || {
+            panic!("ordinary epoch adoption must not probe or wait for the Loader Lock")
+        }).unwrap();
+        assert_eq!(slot.handle.thread_id, tid);
+        assert_eq!(take_managed_work(), [1, 1, 0, 0]);
+    }
+
+    #[test]
+    fn unqueued_managed_miss_does_not_retry_a_full_adoption_table_early() {
+        let a = agent(1).with_registration(Registration::Managed);
+        let current = ThreadKey::current().unwrap();
+        let tid = u64::from(current.id());
+        let key = adoption::RequesterKey::from_bits(current.to_bits()).unwrap();
+        for n in 1..=adoption::ADOPTION_CELLS as u64 {
+            let other = adoption::AdoptTid::new((tid + n) & u64::from(u32::MAX)).unwrap();
+            assert!(a.adoptions.request(other, key));
+        }
+        assert_eq!(a.adoption_requests(), adoption::ADOPTION_CELLS);
+        assert!(a.set_manager_thread(std::thread::current()));
+        for _ in 0..2 {
+            assert!(a.state_for_managed_when(tid, || {
+                panic!("cannot wait or probe a deferred retry without a queued request")
+            }).is_none());
+            NO_SLOT.with(|c| assert!(c.get().unwrap().managed_wait == ManagedWait::Unspent));
+        }
+    }
+
+    #[test]
+    fn managed_pre_ring_misses_remain_distinct_from_real_overflow() {
+        use shirusu_transport::ring::RingReader;
+        let cfg = RingConfig::new(16, 512);
+        let a = agent(1).with_registration(Registration::Managed).with_policy(WriterPolicy {
+            max_wait: std::time::Duration::ZERO,
+            ..Default::default()
+        });
+        let tid = u64::from(ThreadKey::current().unwrap().id());
+        // The coverage-only low-memory notification is not an event. The
+        // next two phases are a wholly missed call; the third is an orphan.
+        a.note_missing_call();
+        assert_eq!(a.record_enter(tid, 38, 1, 1, 0, b"a"), RecordResult::NoSlot);
+        assert_eq!(a.record_leave(tid, 38, 1, 1, 0, b"b"), RecordResult::NoSlot);
+        assert_eq!(a.record_enter(tid, 38, 1, 2, 0, b"c"), RecordResult::NoSlot);
+        assert_eq!(a.pool.missing_calls(), 4);
+        assert_eq!(a.serve_managed(|_, _| {}), 1);
+        assert!(matches!(a.record_leave(tid, 38, 1, 2, 0, b"d"), RecordResult::Written(WriteOutcome::Published { .. })));
+        assert!(matches!(a.record_enter(tid, 38, 1, 3, 0, b"e"), RecordResult::Written(WriteOutcome::Published { .. })));
+        assert!(matches!(a.record_leave(tid, 38, 1, 3, 0, b"f"), RecordResult::Written(WriteOutcome::Published { .. })));
+        let region = a.thread_region(tid).unwrap();
+        // SAFETY: only this unit test drains this local Ring.
+        let mut reader = unsafe { RingReader::new(region, cfg) }.unwrap();
+        let batch = reader.drain_all();
+        assert_eq!(batch.sequence_gaps, 0);
+        assert_eq!(reader.loss_counters().dropped_events, 0);
+        assert!(batch.integrity_error.is_none());
+        let events: Vec<_> = batch.events.iter()
+            .map(|e| (e.descriptor.kind_enum(), e.descriptor.call_id)).collect();
+        assert_eq!(events, [
+            (Some(EventKind::CallLeave), 2),
+            (Some(EventKind::CallEnter), 3),
+            (Some(EventKind::CallLeave), 3)
+        ]);
+        for (i, entry) in batch.events.iter().enumerate() {
+            assert_eq!(entry.descriptor.sequence, batch.events[0].descriptor.sequence + i as u64);
+        }
+        let written = (4..=35)
+            .map(|i| a.record_enter(tid, 38, 1, i, 0, b"g"))
+            .filter(|r| matches!(r, RecordResult::Written(WriteOutcome::Dropped { .. })))
+            .count() as u64;
+        assert!(written > 0);
+        assert_eq!(reader.loss_counters().dropped_events, written);
+        assert_eq!(a.pool.missing_calls(), 4, "Ring overflow is not pre-Ring coverage");
+        assert!(a.thread_detach(tid));
+        assert_eq!(a.record_leave(tid, 38, 1, 35, 0, b"h"), RecordResult::AfterDetach);
+        assert_eq!(reader.loss_counters().dropped_events, written);
+        assert_eq!(a.pool.missing_calls(), 5);
+        a.host_monitor().force_dead();
+        assert_eq!(a.record_enter(tid, 38, 1, 40, 0, b"i"), RecordResult::PassthroughHostStopped);
+        assert_eq!(a.pool.missing_calls(), 5, "disabled recording is not an omission");
+    }
+
     #[test]
     fn no_slot_counts_coverage_loss() {
         let a = agent(1);

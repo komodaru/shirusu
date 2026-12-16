@@ -4,22 +4,28 @@
 # その競合を表現できる証跡) の両方を確認する。
 set -euo pipefail
 cd "$(dirname "$0")/../../tla"
-TLA_TOOLS_SHA256="7e53aa636dac8a3cb0533f343115c0548e03fc0ce5edc7739becf58d3d0fb84f"
-# A cached or downloaded jar runs as CI code: verify it every time. The
-# v1.8.0 asset is a rolling pre-release, so its hash changes when upstream
-# re-uploads it (last re-pinned 2026-11-15).
+# The v1.8.0 name was formerly a rolling channel. Pin the upstream Clarke
+# release asset by ID (a re-upload has a different ID) and verify its bytes
+# even when CI restores the cache. Source revision: 7c00e6c4f31e587b17fdd8a9a619ddd150d2bd6e.
+# Provenance: https://github.com/tlaplus/tlaplus/releases/tag/v1.8.0
+TLA_TOOLS_URL="https://api.github.com/repos/tlaplus/tlaplus/releases/assets/888255022"
+TLA_TOOLS_SHA256="b6cd3c359d6b9f5ee8af6699fb8e0e87606cbbff644954fbe79fd8f4b68da6f7"
 if [ -f tla2tools.jar ] && [ "$(sha256sum tla2tools.jar | cut -d' ' -f1)" != "$TLA_TOOLS_SHA256" ]; then
   echo "tla2tools.jar sha256 mismatch, re-downloading" >&2
   rm -f tla2tools.jar
 fi
 if [ ! -f tla2tools.jar ]; then
-  curl -fsSL -o tla2tools.jar.tmp https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
-  if [ "$(sha256sum tla2tools.jar.tmp | cut -d' ' -f1)" != "$TLA_TOOLS_SHA256" ]; then
+  tla_tools_tmp="$(mktemp tla2tools.jar.tmp.XXXXXX)"
+  trap 'rm -f "$tla_tools_tmp"' EXIT
+  curl -fsSL --retry 2 --connect-timeout 15 --max-time 120 \
+    --proto '=https' --proto-redir '=https' \
+    -H 'Accept: application/octet-stream' -o "$tla_tools_tmp" "$TLA_TOOLS_URL"
+  if [ "$(sha256sum "$tla_tools_tmp" | cut -d' ' -f1)" != "$TLA_TOOLS_SHA256" ]; then
     echo "tla2tools.jar sha256 mismatch (expected $TLA_TOOLS_SHA256)" >&2
-    rm -f tla2tools.jar.tmp
     exit 1
   fi
-  mv tla2tools.jar.tmp tla2tools.jar
+  mv "$tla_tools_tmp" tla2tools.jar
+  trap - EXIT
 fi
 # 転送 (仕様 v0.5、レビュー 2026-11-14 V10): Payload Ring、コピーして解放して
 # から検証、DETACH なしの終了。変種はどれも反例が必須。

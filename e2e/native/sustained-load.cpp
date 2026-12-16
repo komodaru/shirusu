@@ -122,6 +122,26 @@ static DWORD WINAPI thread_main(void* arg) { return run_loop((Shared*)arg); }
 
 static Shared g_shared;
 
+#ifdef SHIRUSU_CI_ATTRIBUTION
+// Local x64 diagnostic of this one fixture, with the instrumented Agent
+// already present. This does not load or select a DLL or record more fields.
+#if !defined(_M_X64)
+#error SHIRUSU_CI_ATTRIBUTION requires the x64 fixture
+#endif
+using FixtureAttribution = unsigned long long (WINAPI*)(unsigned, unsigned);
+static const unsigned kAttributionCounters = 26;
+
+static FixtureAttribution fixture_attribution() {
+    const HMODULE agent = GetModuleHandleW(L"shirusu_agent_dll.dll");
+    if (!agent) return nullptr;
+    const FARPROC entry = GetProcAddress(agent, "shirusu_fixture_attribution_v1");
+    FixtureAttribution attribution = nullptr;
+    static_assert(sizeof(attribution) == sizeof(entry), "Windows function pointer width");
+    memcpy(&attribution, &entry, sizeof(attribution));
+    return attribution;
+}
+#endif
+
 int main(int argc, char** argv) {
     if (argc != 3 && argc != 4) return 2;
     const unsigned seconds = (unsigned)strtoul(argv[1], nullptr, 10);
@@ -131,6 +151,13 @@ int main(int argc, char** argv) {
     if (!unpaced && rate == 0) return 2;
     const unsigned threads = argc == 4 ? (unsigned)strtoul(argv[3], nullptr, 10) : 1;
     if (threads == 0 || threads > kMaxThreads) return 2;
+#ifdef SHIRUSU_CI_ATTRIBUTION
+    if (seconds != 10 || rate != 200000 || threads != 4) return 12;
+    // Arm before calibration to include the separately counted Sleep,
+    // but before the workload's first measured timestamp.
+    const auto attribution = fixture_attribution();
+    if (!attribution || attribution(1, 0) != 1) return 12;
+#endif
     LARGE_INTEGER frequency, calibrate_start, calibrate_end, start, now;
     if (!QueryPerformanceFrequency(&frequency)) return 3;
     const long long f = frequency.QuadPart;
@@ -167,6 +194,17 @@ int main(int argc, char** argv) {
     }
     if (s->failure) return (int)s->failure;
     if (!QueryPerformanceCounter(&now)) return 4;
+#ifdef SHIRUSU_CI_ATTRIBUTION
+    // Measured workers are joined, and the final measured timestamp has
+    // been taken. No partial/synthesized counts on a failed freeze or read.
+    if (attribution(2, 0) != 1) return 12;
+    unsigned long long attribution_counts[kAttributionCounters];
+    for (unsigned i = 0; i < kAttributionCounters; ++i) {
+        const auto count = attribution(3, i);
+        if (count == ~0ull) return 12;
+        attribution_counts[i] = count;
+    }
+#endif
     FILE* output = nullptr;
     if (fopen_s(&output, "measurement.json", "w") != 0) return 8;
     fprintf(output, "{\"seconds\":%u,\"rate\":%llu,\"threads\":%u,\"iterations\":%lld,"
@@ -179,6 +217,12 @@ int main(int argc, char** argv) {
     for (unsigned i = 0; i < seconds; ++i) {
         fprintf(output, i ? ",%lld" : "%lld", s->per_second[i]);
     }
+#ifdef SHIRUSU_CI_ATTRIBUTION
+    fprintf(output, "],\"ci_attribution_v1\":[");
+    for (unsigned i = 0; i < kAttributionCounters; ++i) {
+        fprintf(output, i ? ",%llu" : "%llu", attribution_counts[i]);
+    }
+#endif
     fprintf(output, "]}\n");
     if (fclose(output) != 0) return 9;
     return 0;

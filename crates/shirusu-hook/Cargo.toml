@@ -6,6 +6,9 @@ license.workspace = true
 rust-version.workspace = true
 description = "shirusu フックエンジン: API 定義表・型付き引数取得・IAT フック計画と Windows 実装"
 
+[features]
+ci-attribution = ["shirusu-agent/ci-attribution"]
+
 [dependencies]
 shirusu-bytes = { path = "../shirusu-bytes" }
 shirusu-transport = { path = "../shirusu-transport" }

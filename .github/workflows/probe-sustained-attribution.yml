@@ -1,0 +1,26 @@
+name: One-shot x64 sustained attribution
+
+on:
+  push:
+    branches: [probe/shirusu-x64-attribution-20261216]
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    if: ${{ github.repository == 'komodaru/shirusu' && github.ref == 'refs/heads/probe/shirusu-x64-attribution-20261216' && github.event.created && !github.event.deleted && github.run_attempt == '1' }}
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          show-progress: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: "1.100.0"
+          targets: x86_64-pc-windows-msvc
+      - name: Run one owned x64 fixture
+        shell: pwsh
+        run: ./scripts/ci/probe-sustained-attribution.ps1

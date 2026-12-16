@@ -623,6 +623,8 @@ impl DetourFlight {
         // Detour passes through without recording: recording allocates, and
         // a failed allocation would abort the target. Counted as missing.
         if crate::alloc_reserve::low_memory() {
+            #[cfg(feature = "ci-attribution")]
+            shirusu_agent::fixture_attribution::low_memory_skip();
             rt.agent.note_missing_call();
             return None;
         }

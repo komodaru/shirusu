@@ -371,6 +371,11 @@ impl Drop for OwnerGuard<'_> {
     }
 }
 
+#[cfg(all(test, feature = "ci-attribution"))]
+pub(crate) fn refuse_test_owner_liveness(value: bool) {
+    tests::FAIL_LIVENESS.with(|flag| flag.set(value));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

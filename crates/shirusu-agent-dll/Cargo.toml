@@ -9,6 +9,9 @@ description = "shirusu Agent DLL: 対象プロセスへ注入され、Bootstrap 
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[features]
+ci-attribution = ["shirusu-agent/ci-attribution", "shirusu-hook/ci-attribution"]
+
 [dependencies]
 shirusu-agent = { path = "../shirusu-agent" }
 shirusu-hook = { path = "../shirusu-hook" }

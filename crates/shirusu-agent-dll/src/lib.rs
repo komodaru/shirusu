@@ -32,6 +32,27 @@ static ALLOCATOR: shirusu_hook::alloc_reserve::ReserveAllocator =
 #[cfg(windows)]
 mod diagnostics;
 
+// This export is absent from standard Agent DLLs and does not change Bootstrap.
+#[cfg(all(windows, target_arch = "x86_64", feature = "ci-attribution"))]
+#[no_mangle]
+pub extern "system" fn shirusu_fixture_attribution_v1(operation: u32, index: u32) -> u64 {
+    use shirusu_agent::fixture_attribution as counters;
+    match operation {
+        1 => {
+            let same_catalog = ["GetCurrentProcessId", "HeapAlloc", "HeapFree", "Sleep"]
+                .into_iter()
+                .zip(counters::API_IDS)
+                .all(|(name, expected)| {
+                    shirusu_hook::api::api_by_name(name).is_some_and(|api| api.api_id == expected)
+                });
+            u64::from(same_catalog && counters::begin())
+        }
+        2 => u64::from(counters::finish()),
+        3 => counters::counter(index as usize),
+        _ => counters::UNAVAILABLE,
+    }
+}
+
 pub const STATUS_OK: u32 = 0;
 pub const STATUS_BAD_BOOTSTRAP: u32 = 1;
 pub const STATUS_MAPPING_FAILED: u32 = 2;

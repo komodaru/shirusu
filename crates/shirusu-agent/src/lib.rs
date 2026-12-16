@@ -16,6 +16,8 @@
 
 mod adoption;
 pub mod expansion;
+#[cfg(feature = "ci-attribution")]
+pub mod fixture_attribution;
 mod writer_cell;
 /// `adoption` が使う同期原語 (loom 検査では loom の型に差し替える)。
 mod adoption_sync {
@@ -1009,7 +1011,12 @@ impl Agent {
 
     /// スレッドが初めて記録するときに Slot と Ring を取得する。
     pub fn thread_begin(&self, thread_id: u64) -> Option<SlotHandle> {
-        self.state_for(thread_id).map(|s| s.handle)
+        let slot = self.state_for(thread_id).map(|s| s.handle);
+        #[cfg(feature = "ci-attribution")]
+        if slot.is_none() {
+            fixture_attribution::unavailable_registration();
+        }
+        slot
     }
 
     /// テスト/Host 連携用: スレッドの共有領域。実体を共有するので、
@@ -1186,6 +1193,12 @@ impl Agent {
             return RecordResult::PassthroughHostStopped;
         }
         let Some(state) = self.state_for(thread_id) else {
+            #[cfg(feature = "ci-attribution")]
+            fixture_attribution::missed_event(
+                input.api_id,
+                input.kind,
+                fixture_attribution::MissReason::NoThreadState,
+            );
             return RecordResult::NoSlot;
         };
         // SAFETY: this thread's counter, used on this thread only.
@@ -1234,6 +1247,8 @@ impl Agent {
         depth: &Cell<u32>,
         input: EventInput,
     ) -> RecordResult {
+        #[cfg(feature = "ci-attribution")]
+        let event = (input.api_id, input.kind);
         // The owner fast path inlines the write; the exclusive path is cold.
         let outcome = match state.writer.try_owner() {
             Some(mut writer) => {
@@ -1246,6 +1261,12 @@ impl Agent {
                 // used (a terminated owner could not be told apart from a
                 // long write). Counted as missing (Capture Coverage).
                 self.note_missing_call();
+                #[cfg(feature = "ci-attribution")]
+                fixture_attribution::missed_event(
+                    event.0,
+                    event.1,
+                    fixture_attribution::MissReason::NoOwnerLiveness,
+                );
                 return RecordResult::NoSlot;
             }
             None => state
@@ -1256,6 +1277,12 @@ impl Agent {
         };
         let Some(outcome) = outcome else {
             self.pool.note_call_after_detach(&state.handle);
+            #[cfg(feature = "ci-attribution")]
+            fixture_attribution::missed_event(
+                event.0,
+                event.1,
+                fixture_attribution::MissReason::AfterDetach,
+            );
             return RecordResult::AfterDetach;
         };
         // 容量不足などの異常経路でのみ Host 生存確認する。通常経路では確認しない。

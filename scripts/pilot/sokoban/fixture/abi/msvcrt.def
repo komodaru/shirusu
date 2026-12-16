@@ -1,0 +1,15 @@
+LIBRARY msvcrt.dll
+EXPORTS
+malloc
+memcpy
+strcpy
+strlen
+exit
+_iob DATA
+fopen
+freopen
+fclose
+fgetc
+getchar
+fgets
+ungetc

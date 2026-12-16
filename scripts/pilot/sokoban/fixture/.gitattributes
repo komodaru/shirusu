@@ -1,0 +1,9 @@
+# The puzzle data must survive Windows checkout byte-for-byte.
+level.txt -text
+moves.txt -text
+# Do not rewrite exact vendored upstream whitespace or final newlines.
+src/main.c whitespace=-blank-at-eol
+src/map.c whitespace=-blank-at-eol,-blank-at-eof
+src/operation.c whitespace=-blank-at-eol
+lib/map.h whitespace=-blank-at-eol
+lib/player.h whitespace=-blank-at-eol

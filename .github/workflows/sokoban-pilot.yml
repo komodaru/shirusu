@@ -1,0 +1,38 @@
+name: Windows Sokoban capture pilot
+
+on:
+  push:
+    branches: [probe/shirusu-sokoban-windows-20261216]
+
+permissions:
+  contents: read
+
+jobs:
+  native-pilot:
+    if: github.repository == 'komodaru/shirusu' && github.ref == 'refs/heads/probe/shirusu-sokoban-windows-20261216'
+    runs-on: windows-2025
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Build existing x86 recorder
+        shell: pwsh
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal --target i686-pc-windows-msvc *> "$env:RUNNER_TEMP\sokoban-toolchain.log"
+          if ($LASTEXITCODE -ne 0) { throw "Installing the pinned Rust toolchain target failed" }
+          cargo +1.100.0 build --locked -p shirusu-cli -p shirusu-agent-dll --target i686-pc-windows-msvc *> "$env:RUNNER_TEMP\sokoban-build.log"
+          if ($LASTEXITCODE -ne 0) { throw "Building Shirusu x86 failed" }
+      - name: Launch and record the checksummed puzzle
+        shell: pwsh
+        run: |
+          python scripts/pilot/sokoban/pilot.py --bin-dir target/i686-pc-windows-msvc/debug --summary "$env:RUNNER_TEMP\sokoban-pilot-summary.json" --runner-commit "$env:GITHUB_SHA"
+          if ($LASTEXITCODE -ne 0) { throw "Pilot incomplete; consult the sanitized summary" }
+      - name: Publish only sanitized findings
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: sokoban-native-summary
+          path: ${{ runner.temp }}/sokoban-pilot-summary.json
+          if-no-files-found: ignore
+          retention-days: 7

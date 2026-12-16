@@ -32,6 +32,7 @@ mod dump_export;
 mod inspect;
 mod parquet_export;
 mod repair;
+mod repack;
 
 use shirusu_analysis::{
     api_name_of_schema, integrity_level_name, loss_kind_name, EventFilter, JsonValue,
@@ -95,6 +96,8 @@ fn usage() -> &'static str {
      \x20 \x20 Parquet requires --output; see docs/parquet-export.md\n\
      \x20 repair <trace> [--output <path>] [--json]\n\
      \x20 \x20 recover readable events into a new trace (default: <trace>.repaired)\n\
+     \x20 repack <trace> --compress-metadata --output <new path>\n\
+     \x20 \x20 compress unchanged metadata; does not modify the input\n\
      \x20 capture [options] -- <exe> [args...]\n\
      \x20 \x20 launch <exe> and record from the start (Windows only;\n\
      \x20 \x20 waits until the target exits or Ctrl-C, which stops recording and finalizes the trace;\n\
@@ -138,6 +141,7 @@ fn run(args: &[String]) -> Result<(), ToolError> {
         "dump" => cmd_dump(rest),
         "export" => cmd_export(rest),
         "repair" => cmd_repair(rest),
+        "repack" => repack::cmd_repack(rest),
         "capture" => cmd_capture(rest),
         "attach" => cmd_attach(rest),
         "help" | "--help" | "-h" => {

@@ -150,6 +150,23 @@ Chunk と混在してよい。イベント内容や完全性を省略する機�
   で変更できる（0 は既定値と等価）。
 - Zstd の学習済み辞書は使わない（overview の「初版では使わない」）。
 
+### 明示的なオフライン圧縮
+
+`shirusu repack <trace> --compress-metadata --output <new path>` は、
+書き終わった Trace の Environment、Schema、Schema Checkpoint を、縮むときだけ
+既存の Zstd 方式で可逆圧縮する。既定の capture は変更しない。
+Block の順序を変えず、対象メタデータの復号バイト列も再シリアライズしない。
+Event / Blob / Loss / Finalization は格納バイト列のまま保持する。Index が
+あれば差し替え後の Block オフセットだけを更新し、CRC を再計算する。
+Schema の予備コピーも独立した Block のまま残す。出力先の上書きはせず、
+入力と出力を検証してから新しいファイルを公開する。
+
+Container Version は変えない。本リポジトリの既存 Reader では復号できるが、
+イベントと Blob 以外は無圧縮と仮定する第三者 Reader との互換性は保証しない。
+圧縮でファイル内のオフセットと CRC は変わる。途中で止まったものや破損した
+Trace はこのコマンドの対象外。`repair` を使うか入力をそのまま保存する。
+
+
 ## Protobuf メタデータ
 
 符号化は標準の Protobuf ワイヤ形式（varint / length-delimited / 固定長）

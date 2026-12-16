@@ -202,6 +202,21 @@ impl Request {
     }
 }
 
+/// Identity of a queued request, not authority to begin filling it. Unlike
+/// the manager's Request snapshot, this survives phase changes, not reuse.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RequestIdentity {
+    index: usize,
+    tid: AdoptTid,
+    ticket: Ticket,
+    pub(crate) key: RequesterKey,
+}
+impl RequestIdentity {
+    fn matches(self, word: CellWord) -> bool {
+        word.is_pending_for(self.tid) && word.ticket == self.ticket
+    }
+}
+
 /// `N` は口の数 (loom 検査では小さくする)。
 pub struct Adoptions<T, const N: usize = ADOPTION_CELLS> {
     cells: [Cell<T>; N],
@@ -231,33 +246,50 @@ impl<T, const N: usize> Adoptions<T, N> {
     /// 要求を置く (同じ要求者の要求が既に待っていれば何もしない)。置けな
     /// ければ false。ロックも確保もしない。
     pub fn request(&self, tid: AdoptTid, key: RequesterKey) -> bool {
-        if self
-            .cells
-            .iter()
-            .any(|c| c.load().is_pending_for(tid) && c.requester() == Some(key))
-        {
-            return true;
+        self.request_identity(tid, key).is_some()
+    }
+
+    pub(crate) fn request_identity(
+        &self,
+        tid: AdoptTid,
+        key: RequesterKey,
+    ) -> Option<RequestIdentity> {
+        let identity = |index, word: CellWord| RequestIdentity { index, tid, key, ticket: word.ticket };
+        if let Some(existing) = self.cells.iter().enumerate().find_map(|(index, c)| {
+            let word = c.load();
+            (word.is_pending_for(tid) && c.requester() == Some(key)).then(|| identity(index, word))
+        }) {
+            return Some(existing);
         }
-        self.cells.iter().any(|c| {
+        self.cells.iter().enumerate().find_map(|(index, c)| {
             let w = c.load();
-            let placed = w.phase == Phase::Empty
-                && c.cas(
-                    w,
-                    CellWord {
-                        phase: Phase::Requested,
-                        ticket: w.ticket,
-                        tid: tid.0,
-                    },
-                )
-                .is_ok();
-            if placed {
-                // 鍵を書くまで管理パスは引き受けない。この 2 命令の間で強制
-                // 終了されると (終了通知も届かない)、この口は鍵なしの要求の
-                // まま残る。失うのは口 1 つで、他の要求も記録も止まらない。
-                c.key.store(key.bits(), Ordering::Release);
+            if w.phase != Phase::Empty {
+                return None;
             }
-            placed
+            c.cas(w, CellWord { phase: Phase::Requested, ticket: w.ticket, tid: tid.0 }).ok()?;
+            // The manager never picks up a request until its key is visible.
+            // Termination between CAS and key publication strands only this cell.
+            c.key.store(key.bits(), Ordering::Release);
+            Some(identity(index, w))
         })
+    }
+
+    pub(crate) fn pending_identity(&self, request: RequestIdentity) -> bool {
+        let c = &self.cells[request.index];
+        request.matches(c.load()) && c.requester() == Some(request.key) && request.matches(c.load())
+    }
+
+    pub(crate) fn take_identity(&self, request: RequestIdentity) -> Option<T> {
+        let c = &self.cells[request.index];
+        let word = c.load();
+        if word.phase != Phase::Offered || !request.matches(word)
+            || c.requester() != Some(request.key)
+        {
+            return None;
+        }
+        let claimed = word.with(Phase::Claimed);
+        c.cas(word, claimed).ok()?;
+        c.finish_claim(claimed)
     }
     /// 自分宛てに置かれた値を受け取り、口を空ける。
     pub fn take(&self, tid: AdoptTid, key: RequesterKey) -> Option<T> {
@@ -574,13 +606,15 @@ mod tests {
     fn a_reused_thread_id_is_another_requester() {
         let a = Adoptions::<u32>::new();
         let (old, new) = (key(5), RequesterKey::from_bits(5 | (2 << 40)).unwrap());
-        assert!(a.request(tid(5), old));
+        let old_identity = a.request_identity(tid(5), old).unwrap();
         a.begin_fill(a.waiting().next().unwrap())
             .unwrap()
             .offer(1)
             .unwrap();
-        assert!(a.request(tid(5), new));
+        let new_identity = a.request_identity(tid(5), new).unwrap();
         assert_eq!(a.waiting().count(), 1, "the new requester waits on its own");
+        assert!(a.pending_identity(old_identity) && a.pending_identity(new_identity));
+        assert_eq!(a.take_identity(new_identity), None, "cannot take the prior key's offer");
         assert_eq!(a.take(tid(5), new), None, "not the old requester's value");
         let mut retired = Vec::new();
         a.sweep(|k| k == old, |_, v| retired.push(v));

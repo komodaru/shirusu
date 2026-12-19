@@ -161,15 +161,20 @@ try {
                 # pacing Sleep; startup and shutdown add a few hundred more.
                 $sleeps = if ($null -ne $m.sleeps) { [double]$m.sleeps } else { 0.0 }
                 $expected = 6.0 * $m.iterations + 2.0 * $sleeps
+                # Preserve a failed run's accounting before the existing gates abort.
+                $accountingFailures = @()
                 # V1: missing events with no loss record are a silent loss.
-                if ($lossRecords -eq 0 -and $events -lt $expected) { throw "silent loss: $events events, at least $expected expected, no loss record" }
+                if ($lossRecords -eq 0 -and $events -lt $expected) { $accountingFailures += "silent loss: $events events, at least $expected expected, no loss record" }
                 # Independent accounting: workload's own per-API counts
                 # against the Trace's per-API enter counts.
                 $accounting = @()
+                $fixtureApis = @("GetCurrentProcessId", "HeapAlloc", "HeapFree", "Sleep")
                 if ($null -ne $m.calls) {
                     foreach ($prop in $m.calls.PSObject.Properties) {
                         $api = $prop.Name; $called = [double]$prop.Value
-                        $stat = @($inspect.api_stats | Where-Object { $_.api -match "(^|[!.:])$api$" })
+                        $apiLabel = if ($api -cin $fixtureApis) { $api } else { "unexpected fixture API" }
+                        $apiPattern = [Regex]::Escape($api)
+                        $stat = @($inspect.api_stats | Where-Object { $_.api -match "(^|[!.:])$apiPattern$" })
                         $entered = [double](($stat | Measure-Object -Property enter -Sum).Sum)
                         $left = [double](($stat | Measure-Object -Property leave -Sum).Sum)
                         $class = if ($stat.Count -eq 0 -or $entered -eq 0) { "not_hooked" }
@@ -180,13 +185,24 @@ try {
                         # outside the loop calls GetCurrentProcessId or Sleep.
                         $extraAllowed = if ($api -in @("HeapAlloc", "HeapFree")) { 100000 } else { 16 }
                         $accounting += [ordered]@{ api = $api; called = $called; enter = $entered; leave = $left; class = $class; difference = $entered - $called }
-                        if ($class -eq "not_hooked") { throw "$name`: the workload called $api $called times but the trace has no event for it" }
-                        if ($class -eq "lost" -and $lossRecords -eq 0) { throw "$name`: silent loss on $api ($entered of $called calls recorded, no loss record)" }
-                        if ($class -eq "extra" -and ($entered - $called) -gt $extraAllowed) { throw "$name`: $api has $($entered - $called) more enter events than calls" }
-                        if ($lossRecords -eq 0 -and $left -ne $entered) { throw "$name`: $api enter/leave mismatch ($entered/$left) without loss" }
+                        if ($class -eq "not_hooked") { $accountingFailures += "$name`: the workload called $apiLabel $called times but the trace has no event for it" }
+                        if ($class -eq "lost" -and $lossRecords -eq 0) { $accountingFailures += "$name`: silent loss on $apiLabel ($entered of $called calls recorded, no loss record)" }
+                        if ($class -eq "extra" -and ($entered - $called) -gt $extraAllowed) { $accountingFailures += "$name`: $apiLabel has $($entered - $called) more enter events than calls" }
+                        if ($lossRecords -eq 0 -and $left -ne $entered) { $accountingFailures += "$name`: $apiLabel enter/leave mismatch ($entered/$left) without loss" }
                     }
                 } else {
                     throw "measurement.json has no per-API call counts"
+                }
+                $fixtureAccounting = @($accounting | Where-Object { $_.api -cin $fixtureApis })
+                # The recorder's slot/coverage count is process-wide, not per API.
+                # Report it alongside the gap; it does not satisfy any loss gate.
+                $coverageMissing = Get-SummaryNumber $text '(?m)^note: slot/coverage missing calls: (\d+)'
+                $rings = $null
+                if ($text -match 'rings: (\d+)/(\d+) active \((\d+) never initialized, (\d+) stopped\)') {
+                    $rings = [ordered]@{
+                        active = [int]$Matches[1]; capacity = [int]$Matches[2]
+                        never_initialized = [int]$Matches[3]; stopped = [int]$Matches[4]
+                    }
                 }
                 $result = [ordered]@{
                     run = $name; seconds = $run.seconds; rate = $run.rate
@@ -200,8 +216,12 @@ try {
                     application_events_expected = $expected
                     missing_events_estimate = [Math]::Max(0, $expected - $events)
                     loss_records = $lossRecords; trace_bytes = $traceBytes
-                    api_accounting = $accounting
+                    api_accounting = $fixtureAccounting
                     event_integrity = $integrity
+                    capture_coverage = $inspect.integrity.capture_coverage
+                    slot_coverage_missing_calls = $coverageMissing
+                    rings = $rings
+                    accounting_failure_count = $accountingFailures.Count
                     host_events_per_second = $(if ($appSeconds -gt 0) { $events / $appSeconds } else { $null })
                     host_queue_peak_bytes = $queuePeak
                     host_queue_full = $queueFull
@@ -219,6 +239,18 @@ try {
                 }
                 $results += $result
                 Write-Report $false
+                if ($accountingFailures.Count -gt 0) {
+                    # Only workload counts and recorder counters; no raw trace or paths.
+                    $diagnostic = [ordered]@{
+                        run = $name; api_accounting = $fixtureAccounting; rings = $rings
+                        trace_events = $events; application_events_expected = $expected
+                        loss_records = $lossRecords; event_integrity = $integrity
+                        capture_coverage = $inspect.integrity.capture_coverage
+                        slot_coverage_missing_calls = $coverageMissing
+                    }
+                    Write-Host ("Sustained accounting: " + ($diagnostic | ConvertTo-Json -Depth 5 -Compress))
+                    throw ($accountingFailures -join "; ")
+                }
                 $perSecond = ($m.per_second | ForEach-Object { "{0:N0}" -f $_ }) -join " "
                 Write-Host ("Sustained {0} ({1}): app {2:N0} it/s, events={3:N0} expected~{4:N0} missing~{5:N0} loss records={6} integrity={7}, queue peak={8:N0}B full={9} drain wait={10:N1}ms, backlog after exit={11:N0}ms, host peak private={12:N0}B, ratio={13}" -f $name, $arch, $itersPerSecond, $events, $expected, $result.missing_events_estimate, $lossRecords, $integrity, $queuePeak, $queueFull, $drainWaitMs, $result.backlog_after_exit_ms, $hostPeakPrivate, $(if ($result.throughput_ratio) { "{0:N2}x" -f $result.throughput_ratio } else { "n/a" }))
                 Write-Host "  per-second iterations: $perSecond"

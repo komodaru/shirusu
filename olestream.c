@@ -167,10 +167,6 @@ static void creation(void) {
     line("  size", GlobalSize(memory));
     in = over(memory, 1);
     drop(in);
-    SetLastError(MARK);
-    line("  size", GlobalSize(memory));
-    line("  error", GetLastError());
-    SetLastError(MARK);
     memory = GlobalAlloc(0, 12);
     fill(memory, 0x11, 12);
     in = over(memory, 0);

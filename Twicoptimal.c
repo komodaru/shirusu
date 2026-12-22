@@ -188,5 +188,5 @@ void entry(void) {
 }
 #undef entry
 void hook_start(void (*)(int, const char *));
-static void told(int reason, const char *name) { put(reason == 1 ? "\n@LOAD " : "\n@FREE "); put(name); put("\n"); }
-void entry(void) { hook_start(told); guest_entry(); }
+static void module_told(int reason, const char *name) { put(reason == 1 ? "\n@LOAD " : "\n@FREE "); put(name); put("\n"); }
+void entry(void) { hook_start(module_told); guest_entry(); }

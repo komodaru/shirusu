@@ -103,5 +103,30 @@ void entry(void) {
         }
         RELEASE(source);
     }
+    /* 索引から、同じビット数の灰色へ */
+    for (i = 0; i < 4; i++) {
+        DWORD index = FIRST_INDEXED + i, count = levels[i];
+        for (j = 0; j < 4; j++) {
+            for (k = 0; k < count; k++) {
+                DWORD level = (j == 1 ? count - 1 - k : k) * 255 / (count - 1);
+                colors[k] = (j == 2 && k == 1 ? 0x80000000u : 0xff000000u) | level * 0x010101u;
+            }
+            if (j == 3) {
+                colors[count - 1] ^= 1;
+            }
+            palette = made(NEW_PALETTE);
+            CALL2(palette, PALETTE_CUSTOM, colors, count);
+            source = bitmap(33, 2, index, 256);
+            CALL1(source, SET_PALETTE, palette);
+            RELEASE(palette);
+            put("back ");
+            put_hex(j);
+            put("\r\n");
+            for (dither = 0; dither < 9; dither += dither == 1 ? 7 : 1) {
+                convert("  back ", source, 33, 2, grays[i], dither, NULL, 0);
+            }
+            RELEASE(source);
+        }
+    }
     ExitProcess(42);
 }

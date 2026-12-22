@@ -139,66 +139,27 @@ static DWORD digest(DWORD w, DWORD h) {
 }
 
 void entry(void) {
-    static const DWORD edges[][2] = {{130, 70}, {40, 90}, {200, 40}, {3, 300}, {1, 3000}, {700, 9}, {17, 1000}, {5, 3}};
-    static const DWORD meters[] = {1, 1000, 2834, 3779, 3937, 5905, 7874, 12345, 23622, 99999, 123457, 16777217, 16777219, 33554435, 1000000007, 0x80000081u, 0xfffffffeu};
-    DWORD i, j, k, f, last, total;
+    static const DWORD runs[][5] = {{17, 1000, 0, 3, 4200}, {17, 1000, 2, 3, 4200}, {17, 1000, 0, 3, 2100}, {17, 1000, 2, 3, 2100}, {17, 1000, 1, 3, 2100}, {17, 1000, 3, 3, 2100},
+        {17, 1000, 4, 3, 2100}, {130, 70, 2, 3, 2100}, {130, 70, 4, 3, 2100}, {130, 70, 2, 0, 2400}, {17, 1000, 2, 0, 2400}, {17, 1000, 0, 0, 4200}, {17, 1000, 2, 0, 5400}, {130, 70, 0, 3, 2100}};
+    DWORD i, j, x, total;
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     wic = factory();
-    for (i = 0; i < sizeof edges / sizeof *edges; i++) {
-        total = woven_size(edges[i][0], edges[i][1]);
-        for (f = 0; f <= 2; f += 2) {
-            for (j = 0; j < total + 9; j++) {
-                plain[j] = woven_head(j) ? (unsigned char)f : (unsigned char)(1 + j * 7 % 250);
-            }
-            for (k = 0; k < 4; k++) {
-                put("weave ");
-                put_hex(i);
-                put(" ");
-                put_hex(f);
-                put(" ");
-                put_hex(k);
-                last = 0;
-                for (j = 0; j < total + 4;) {
-                    DWORD now;
-                    header(edges[i][0], edges[i][1], 8, 1);
-                    stream(j, k);
-                    now = digest(edges[i][0], edges[i][1]);
-                    if (now != last) {
-                        put(" ");
-                        put_hex(j);
-                        put(":");
-                        put_hex(now);
-                    }
-                    last = now;
-                    j += (j & 2047) >= 2044 || (j & 2047) < 3 || j + 6 > total ? 1 : ((j & 2047) < 2020 && total > 500 ? 23 : 1);
-                }
-                put("\r\n");
-            }
+    for (i = 0; i < sizeof runs / sizeof *runs; i++) {
+        DWORD w = runs[i][0], h = runs[i][1];
+        total = woven_size(w, h);
+        for (j = 0; j < total + 9; j++) {
+            plain[j] = woven_head(j) ? (unsigned char)runs[i][2] : (unsigned char)(1 + j * 7 % 250);
         }
-    }
-    for (i = 0; i < sizeof meters / sizeof *meters; i++) {
-        void *flow = NULL, *decoder = NULL, *frame = NULL;
-        DWORD both[4];
-        header(1, 1, 8, 0);
-        begin("pHYs");
-        four(meters[i]);
-        four(meters[i] * 3);
-        one(1);
-        end();
-        plain[0] = plain[1] = 0;
-        stream(2, 0);
-        CALL1(wic, NEW_STREAM, &flow);
-        CALL2(flow, STREAM_FROM_MEMORY, work, used);
-        CALL4(wic, DECODER_STREAM, flow, NULL, 0, &decoder);
-        CALL2(decoder, DECODER_FRAME, 0, &frame);
-        CALL2(frame, GET_RESOLUTION, both, both + 2);
-        put("meters ");
-        put_hex(meters[i]);
-        for (j = 0; j < 4; j++) {
-            put(" ");
-            put_hex(both[j ^ 1]);
+        header(w, h, 8, 1);
+        stream(runs[i][4], runs[i][3]);
+        digest(w, h);
+        put("run\r\n");
+        for (j = 0; j < h; j++) {
+            for (x = 0; x < w; x++) {
+                put_byte(pixels[j * w + x]);
+            }
+            put("\r\n");
         }
-        put("\r\n");
     }
     ExitProcess(0);
 }

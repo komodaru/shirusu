@@ -264,6 +264,48 @@ void entry(void) {
         SetLastError(MARK);
     }
 
+    /* 補間かパレットを断った後の形式 */
+    for (i = 0; i < 9; i++) {
+        static const int from[] = {F_BGRA, 2, F_GRAY8, F_GRAY16, F_BGR565, 12, F_RGBA64, F_IDX4, F_IDX4};
+        void *bits = memory(3, 2, from[i], data, 24);
+        if (i == 7) {
+            CALL1(bits, SET_PALETTE, palette);
+            SetLastError(MARK);
+        }
+        put("left ");
+        put_hex(i);
+        put("\r\n");
+        scaler = made(NEW_SCALER);
+        for (j = 0; j < 4; j++) {
+            static const DWORD after[] = {9, 0, 1, 9};
+            GUID format;
+            show("  init", j == 1   ? CALL4(scaler, INITIALIZE, bits, 0, 1, 0)
+                           : j == 2 ? CALL4(scaler, INITIALIZE, bits, 65536 * 4, 65536, 0)
+                                    : CALL4(scaler, INITIALIZE, bits, 2, 2, after[j]));
+            fill(&format, 0xcc, 16);
+            show("  format", CALL1(scaler, GET_FORMAT, &format));
+            put("  is=");
+            put_format(&format);
+            put("\r\n");
+        }
+        middle = made(NEW_SCALER);
+        show("  upon", CALL4(middle, INITIALIZE, scaler, 2, 2, 0));
+        RELEASE(middle);
+        middle = made(NEW_FLIP);
+        show("  flip", CALL2(middle, INITIALIZE, scaler, 0));
+        RELEASE(middle);
+        show("  empty", CALL4(scaler, INITIALIZE, made(NEW_SCALER), 2, 2, 0));
+        show("  format", CALL1(scaler, GET_FORMAT, &rect));
+        put("  is=");
+        put_format((GUID *)&rect);
+        put("\r\n");
+        show("  init", CALL4(scaler, INITIALIZE, source, 2, 2, 0));
+        brief(scaler);
+        RELEASE(scaler);
+        line("  bits", RELEASE(bits));
+        SetLastError(MARK);
+    }
+
     /* 補間ごとの参照の数・照会・パレット */
     for (i = 0; i < MODES; i++) {
         for (j = 0; j < 2; j++) {

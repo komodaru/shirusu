@@ -496,6 +496,12 @@ void entry(void) {
         CALL4(scaler, INITIALIZE, source, 7, 3, i);
         poke(source, 0xfff0e0d0u);
         copy("  first", scaler, &rect, 28, 64);
+        /* 三次の二つの補間は前に読んだ行を使い回すので、作り直す。 */
+        if (i == 2 || i == 4) {
+            RELEASE(scaler);
+            scaler = made(NEW_SCALER);
+            CALL4(scaler, INITIALIZE, source, 7, 3, i);
+        }
         poke(source, 0xff405060u);
         copy("  second", scaler, &rect, 28, 64);
         rect.x = 1;

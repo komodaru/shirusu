@@ -17,10 +17,10 @@ jobs:
           cp *.h *.c *.def sake/guest/
           names=$(ls *.c | sed 's/\.c$//')
           cd sake/guest
-          for d in kernel32 ole32; do llvm-dlltool -m i386 -k -d $d.def -l $d.lib; done
+          for d in kernel32 ole32 oleaut32; do llvm-dlltool -m i386 -k -d $d.def -l $d.lib; done
           for g in $names; do
             clang --target=i686-pc-windows-msvc -march=i686 -mno-sse -Os -ffreestanding -fno-builtin -fno-stack-protector -mno-stack-arg-probe -c $g.c -o $g.obj
-            MSYS2_ARG_CONV_EXCL='*' lld-link /nologo /machine:x86 /subsystem:console /entry:entry /nodefaultlib /fixed:no /dynamicbase /Brepro /out:$g.exe $g.obj kernel32.lib ole32.lib
+            MSYS2_ARG_CONV_EXCL='*' lld-link /nologo /machine:x86 /subsystem:console /entry:entry /nodefaultlib /fixed:no /dynamicbase /Brepro /out:$g.exe $g.obj kernel32.lib ole32.lib oleaut32.lib
             set +e
             timeout 120 ./$g.exe > $g.txt
             echo "$g exit=$?"

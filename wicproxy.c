@@ -114,12 +114,22 @@ static const struct {
     {"IWICStream_InitializeFromMemory_Proxy", 3}};
 #define SLOTS 40
 
-static DWORD room[64], wanted, calls;
+static void *table[SLOTS];
+static DWORD room[64], wanted;
+/* メソッドの答え。 */
+__attribute__((used)) static DWORD answers = 0x87654321u;
 
 /* 渡した引数を、場所の番目か値で書く。 */
 static void shown(DWORD value) {
     DWORD from = (DWORD)room;
     put(" ");
+    if (value - (DWORD)&from + 0x1000u < 0x2000u) {
+        /* 関数の自分の場所。 */
+        put("local=");
+        put_hex(*(const DWORD *)value);
+        *(DWORD *)value = 0x55;
+        return;
+    }
     if (value >= from && value < from + sizeof room) {
         put("room");
         put_hex(value - from);
@@ -131,7 +141,6 @@ static void shown(DWORD value) {
 /* メソッドが呼ばれた。stack は番号・戻り先・引数。引数の数を返す。 */
 __attribute__((used)) static DWORD __cdecl called(const DWORD *stack) {
     DWORD slot = stack[0], count = slot == 0 ? 3 : slot < 3 ? 1 : wanted, i;
-    calls++;
     put("    slot=");
     put_hex(slot);
     for (i = 0; i < count; i++) {
@@ -152,7 +161,7 @@ __attribute__((naked, used)) static void common(void) {
             "movl 4(%esp), %ecx\n\t"
             "leal 8(%esp,%eax,4), %esp\n\t"
             "pushl %ecx\n\t"
-            "movl $0x87654321, %eax\n\t"
+            "movl _answers, %eax\n\t"
             "retl");
 }
 
@@ -191,9 +200,68 @@ __attribute__((naked)) static DWORD __cdecl invoke(void *function, DWORD count, 
             "retl");
 }
 
+/* 引数の中身を確かめる関数を、値を変えて呼ぶ。 */
+static void special(HANDLE module) {
+    /* double の下と上の語: 0、-0、1、-1、最小の正の数、96、無限大、非数。 */
+    static const DWORD numbers[][2] = {{0, 0}, {0, 0x80000000u}, {0, 0x3ff00000u}, {0, 0xbff00000u}, {1, 0}, {0, 0x40580000u}, {0, 0x7ff00000u}, {0, 0x7ff80000u}};
+    static const int rects[][4] = {{0, 0, 1, 1}, {0, 0, 0, 1}, {0, 0, 1, 0}, {-1, 0, 1, 1}, {0, -1, 1, 1}, {0, 0, -1, 1}, {0, 0, 1, -1}, {5, 6, 7, 8}};
+    void *function = GetProcAddress(module, "IWICBitmapFrameEncode_SetResolution_Proxy");
+    DWORD args[8], popped, i, k;
+    put("resolution\r\n");
+    for (i = 0; i < 8; i++) {
+        for (k = 0; k < 8; k++) {
+            room[0] = (DWORD)table;
+            args[0] = (DWORD)room;
+            args[1] = numbers[i][0];
+            args[2] = numbers[i][1];
+            args[3] = numbers[k][0];
+            args[4] = numbers[k][1];
+            wanted = 5;
+            line("  across", i);
+            line("  down", k);
+            line("    answer", invoke(function, 5, args, &popped));
+        }
+    }
+    put("source\r\n");
+    function = GetProcAddress(module, "IWICBitmapFrameEncode_WriteSource_Proxy");
+    for (i = 0; i < 8; i++) {
+        args[0] = (DWORD)room;
+        args[1] = (DWORD)&room[4];
+        args[2] = (DWORD)&room[8];
+        for (k = 0; k < 4; k++) {
+            room[8 + k] = (DWORD)rects[i][k];
+        }
+        wanted = 3;
+        line("  rect", i);
+        line("    answer", invoke(function, 3, args, &popped));
+    }
+    put("size\r\n");
+    function = GetProcAddress(module, "IWICBitmapFrameEncode_SetSize_Proxy");
+    for (i = 0; i < 4; i++) {
+        args[1] = i == 0 ? 0x7fffffffu : i == 1 ? 0x80000000u : 1;
+        args[2] = i == 2 ? 0x7fffffffu : i == 3 ? 0x80000000u : 1;
+        line("  size", i);
+        line("    answer", invoke(function, 3, args, &popped));
+    }
+    put("contexts\r\n");
+    function = GetProcAddress(module, "IWICBitmapFrameEncode_SetColorContexts_Proxy");
+    args[1] = 0;
+    args[2] = 0;
+    line("  nothing", invoke(function, 3, args, &popped));
+    put("count\r\n");
+    function = GetProcAddress(module, "IWICPalette_GetColorCount_Proxy");
+    for (i = 0; i < 3; i++) {
+        answers = i == 0 ? 0 : i == 1 ? 1 : 0x80004005u;
+        room[4] = FILLED;
+        args[1] = (DWORD)&room[4];
+        wanted = 2;
+        line("  hr", answers);
+        line("    answer", invoke(function, 2, args, &popped));
+        line("    count", room[4]);
+    }
+}
+
 void entry(void) {
-    static void *table[SLOTS];
-    static void *object = table;
     HANDLE module;
     DWORD i, k, n;
     out = GetStdHandle(STD_OUTPUT_HANDLE);
@@ -218,7 +286,7 @@ void entry(void) {
             for (n = 0; n < 8; n++) {
                 args[n] = (DWORD)&room[n * 4];
             }
-            args[0] = (DWORD)&object;
+            args[0] = (DWORD)room;
             if (k != 0) {
                 args[k - 1] = 0;
             }
@@ -226,8 +294,6 @@ void entry(void) {
                 room[n] = FILLED;
             }
             room[0] = (DWORD)table;
-            args[0] = args[0] == 0 ? 0 : (DWORD)room;
-            calls = 0;
             put("  zero=");
             put_hex(k);
             put("\r\n");
@@ -251,5 +317,6 @@ void entry(void) {
             }
         }
     }
+    special(module);
     ExitProcess(42);
 }

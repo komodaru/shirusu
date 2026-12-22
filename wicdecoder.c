@@ -117,14 +117,6 @@ static void decoder(const char *name, const unsigned char *data, DWORD size) {
     }
     faces(" faces", made);
     line("  stream references", references(stream));
-    got = stream_of(data, size, 0);
-    show("  capability", CALL2(made, DECODER_CAPABILITY, got, &words));
-    line("    is", words);
-    where(got);
-    show("  initialize", CALL2(made, DECODER_INITIALIZE, got, 0));
-    line("    references", references(got));
-    where(got);
-    RELEASE(got);
     fill(&guid, 0xcc, 16);
     show("  container", CALL1(made, DECODER_CONTAINER, &guid));
     bytes("    is", &guid, 16);
@@ -160,6 +152,9 @@ static void decoder(const char *name, const unsigned char *data, DWORD size) {
     line("  frame references", references(frame));
     line("  decoder references", references(made));
     RELEASE(second);
+    if (placed(frame) != 1) {
+        return;
+    }
     faces(" frame faces", frame);
     outline(frame, &w, &h, &bits);
     colors_of(frame);
@@ -199,6 +194,55 @@ static void decoder(const char *name, const unsigned char *data, DWORD size) {
     }
     RELEASE(made);
     RELEASE(stream);
+}
+
+static DWORD left(void *made) {
+    DWORD count = FILLED;
+    show("    count", CALL1(made, DECODER_COUNT, &count));
+    line("      is", count);
+    return count;
+}
+
+/* 作った後の QueryCapability と Initialize が、その後の答えを変えるか。 */
+static void again(const char *name, const unsigned char *data, DWORD size) {
+    DWORD i, words, w, h, bits;
+    put("again ");
+    put(name);
+    put("\r\n");
+    for (i = 0; i < 4; i++) {
+        void *stream = stream_of(data, size, 0), *other = stream_of(data, size, 0), *made, *frame = NULL, *late = FILL;
+        CALL4(wic, DECODER_STREAM, stream, NULL, 0, &made);
+        SetLastError(MARK);
+        if (i >= 2) {
+            CALL2(made, DECODER_FRAME, 0, &frame);
+        }
+        words = FILLED;
+        line("  way", i);
+        if (i % 2 == 0) {
+            show("  capability", CALL2(made, DECODER_CAPABILITY, other, &words));
+            line("    is", words);
+        } else {
+            show("  initialize", CALL2(made, DECODER_INITIALIZE, other, 0));
+        }
+        line("    references", references(other));
+        line("    first references", references(stream));
+        where(other);
+        left(made);
+        result("    frame", CALL2(made, DECODER_FRAME, 0, &late), late);
+        if (frame != NULL) {
+            outline(frame, &w, &h, &bits);
+            corner(frame, w, h, bits);
+            RELEASE(frame);
+        }
+        show("  initialize", CALL2(made, DECODER_INITIALIZE, other, 1));
+        left(made);
+        line("  release", RELEASE(made));
+        line("    references", references(other));
+        line("    first references", references(stream));
+        RELEASE(stream);
+        RELEASE(other);
+    }
+    SetLastError(MARK);
 }
 
 /* 流れの途中から始まるファイルと、位置だけが途中のファイル。 */
@@ -334,6 +378,7 @@ void entry(void) {
     for (i = 0; i < sizeof files / sizeof *files; i++) {
         decoder(files[i].name, small + at, files[i].size);
         places(files[i].name, small + at, files[i].size);
+        again(files[i].name, small + at, files[i].size);
         at += files[i].size;
     }
     options(small, files[0].size);

@@ -31,6 +31,8 @@ void entry(void) {
     noted("/iTXt");
     noted("/iTXt/xmp");
     opened(3);
+    can("cmyk", F_BGR24, F_CMYK);
+    can("cmyk", F_BGR24, F_CMYK);
     leave();
     put("wicturns: end\r\n");
     ExitProcess(42);

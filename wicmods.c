@@ -13,6 +13,7 @@ IMPORT void *WINAPI GetProcAddress(HANDLE module, LPCSTR name);
 IMPORT HANDLE WINAPI CreateFileA(LPCSTR name, DWORD access, DWORD share, void *security, DWORD how, DWORD flags, HANDLE template);
 IMPORT BOOL WINAPI DeleteFileA(LPCSTR name);
 
+typedef unsigned short WCHAR;
 typedef HRESULT(WINAPI *CREATE)(DWORD, void **);
 
 #define COUNT_OF(list) (sizeof(list) / sizeof(list)[0])

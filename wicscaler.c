@@ -338,8 +338,8 @@ void entry(void) {
         for (j = 0; j < MODES; j++) {
             GUID format;
             void *bits;
-            /* 単精度の小数の形式で答える組は、kikizake の記録で確かめる。 */
-            if (j == 3 && (i == F_GRAY16 || i == F_RGBA64)) {
+            /* 単精度の小数の形式で答える組と、色のプロファイルを使う CMYK は、kikizake の記録で確かめる。 */
+            if (i == F_CMYK || (j == 3 && (i == F_GRAY16 || i == F_RGBA64))) {
                 continue;
             }
             bits = memory(3, 2, (int)i, data, 24);
@@ -360,12 +360,10 @@ void entry(void) {
             put_format(&format);
             put("\r\n");
             palette_of("  palette", scaler, got);
-            if (i != F_CMYK) {
-                fill(pixels, 0xcc, 192);
-                show("  copy", CALL4(scaler, COPY_PIXELS, NULL, 64, 192, pixels));
-                bytes("  first", pixels, 32);
-                bytes("  last", pixels + 128, 32);
-            }
+            fill(pixels, 0xcc, 192);
+            show("  copy", CALL4(scaler, COPY_PIXELS, NULL, 64, 192, pixels));
+            bytes("  first", pixels, 32);
+            bytes("  last", pixels + 128, 32);
             RELEASE(scaler);
             RELEASE(bits);
             SetLastError(MARK);

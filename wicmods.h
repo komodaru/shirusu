@@ -5,7 +5,7 @@
  * から読み込む。工場だけの行の後は、その工場で guest/wicfiles.h の絵などを扱い、作った物を全て放す。
  * - cmyk は CMYK への変換、cmyk-asked・cmyk-back・cmyk-same は CMYK への変換・CMYK からの変換・CMYK 同士の変換ができるかを尋ねるだけ (CanConvert)、scaler は大きさの変換、filename は名前からの読み込み。
  * - gif-decoder・gif-frame・gif-pixels は GIF をデコーダー・絵・画素まで読む。
- * - slash は GIF のファイルの覚え書きに "/" で始まらない名前を尋ね、block は PNG の覚え書きの塊、xmp は XMP の塊を尋ねる。
+ * - slash は PNG の絵の覚え書きに "/" で始まらない名前を尋ね、block は覚え書きの塊、xmp は XMP の塊を尋ねる。
  * - lazy は IWICBitmap を必要なときに置く形で作り (copied は写し、locked は Lock まで)、eager はすぐに置く形で作る。memory は画素を渡して作る。
  * - half から kept-eager は、JPEG の絵を、半分 (half) か他の (scaled) 大きさ、切り抜き、90 度の回転、索引の形式 (indexed) か CMYK (inked) への変換で写す。sampled は絵からパレットを
  *   選び、kept は絵から IWICBitmap を必要なときに読む形で作り (copied は写しまで)、kept-eager はすぐに読む形で作る。
@@ -242,7 +242,7 @@ static HRESULT make(DWORD which, void **object) {
     case NAMED:
         return named();
     case SLASH:
-        return noted(2, 0, "none");
+        return noted(3, 1, "none");
     case BLOCK:
         return noted(3, 1, "/iTXt");
     case XMP:

@@ -103,6 +103,24 @@ proptest! {
     }
 }
 
+#[test]
+fn not_applicable_requires_a_post_call_output_and_known_false_condition() {
+    let capture = ValueCapture::NotApplicable;
+    for (timing, can_be_output) in [
+        (CaptureTiming::Unspecified, false),
+        (CaptureTiming::Before, false),
+        (CaptureTiming::After, true),
+        (CaptureTiming::Completion, true),
+        (CaptureTiming::Both, true),
+    ] {
+        let flags = timing.flags() | OutputCondition::WhenReturnIsTrue.flags();
+        for (ret, is_false) in [(Some(0), true), (Some(1), false), (None, false)] {
+            let facts = ResultFacts { ret, ..ResultFacts::default() };
+            assert_eq!(capture.is_complete_given(flags, &facts), can_be_output && is_false);
+        }
+    }
+}
+
 /// 成功時だけ定義される BlobRef 出力を持つ leave (`[return: I32, out: BlobRef]`)
 fn blob_out_writer() -> TraceWriter<Vec<u8>> {
     let env = CaptureEnvironment {

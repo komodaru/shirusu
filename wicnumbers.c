@@ -77,8 +77,12 @@ void entry(void) {
             tell(reader, i == 0 ? png[k] : jpeg[k]);
         }
         for (k = 0; i == 1 && k < sizeof numbers / sizeof *numbers; k++) {
-            char text[128] = "/app0/";
+            static const char head[] = "/app0/";
+            char text[128];
             DWORD at;
+            for (at = 0; at < 6; at++) {
+                text[at] = head[at];
+            }
             for (at = 0; numbers[k][at] != 0; at++) {
                 text[at + 6] = numbers[k][at];
             }

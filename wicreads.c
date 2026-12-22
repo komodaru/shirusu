@@ -209,8 +209,8 @@ static void reading(const char *name, const unsigned char *file, DWORD size, DWO
     line("  refs", refs);
 }
 
-/* 幅 w、高さ h の灰色の PNG を、圧縮しない区画で、split バイトごとの塊に分けて置く。 */
-static void plain(DWORD w, DWORD h, DWORD split) {
+/* 幅 w、高さ h の灰色の PNG を、圧縮しない区画で、split バイトごとの塊に分けて置く。見出しの高さは shown、並べ方は laced (1 なら画素は 0)。 */
+static void plain(DWORD w, DWORD h, DWORD split, DWORD shown, unsigned char laced) {
     static unsigned char flow[20000];
     DWORD i, n = 0, a = 1, b = 0, total = (w + 1) * h;
     flow[n++] = 0x78;
@@ -221,7 +221,7 @@ static void plain(DWORD w, DWORD h, DWORD split) {
     flow[n++] = (unsigned char)~total;
     flow[n++] = (unsigned char)(~total >> 8);
     for (i = 0; i < total; i++) {
-        DWORD value = i % (w + 1) == 0 ? 0 : i & 0xff;
+        DWORD value = laced || i % (w + 1) == 0 ? 0 : i & 0xff;
         flow[n++] = (unsigned char)value;
         a = (a + value) % 65521;
         b = (b + a) % 65521;
@@ -230,7 +230,8 @@ static void plain(DWORD w, DWORD h, DWORD split) {
     flow[n++] = (unsigned char)b;
     flow[n++] = (unsigned char)(a >> 8);
     flow[n++] = (unsigned char)a;
-    header(w, h, 8, 0);
+    header(w, shown, 8, 0);
+    work[28] = laced;
     for (i = 0; i < n; i += split) {
         DWORD j;
         begin("IDAT");
@@ -269,12 +270,22 @@ void entry(void) {
         reading(files[i].name, small + from, files[i].size, 0, 0, 5);
         from += files[i].size;
     }
-    plain(100, 120, 20000);
+    plain(100, 120, 20000, 120, 0);
     reading("png large", work, used, 0, 0, 0);
-    plain(100, 120, 3000);
+    plain(100, 120, 3000, 120, 0);
     reading("png split 3000", work, used, 0, 0, 0);
-    plain(100, 120, 700);
+    plain(100, 120, 700, 120, 0);
     reading("png split 700", work, used, 0, 50, 0);
+    plain(100, 120, 3000, 150, 0);
+    reading("png short", work, used, 0, 0, 0);
+    plain(100, 120, 20000, 150, 0);
+    reading("png short in one", work, used, 0, 0, 0);
+    plain(100, 120, 3000, 60, 0);
+    reading("png long", work, used, 0, 0, 0);
+    plain(100, 120, 3000, 100, 1);
+    reading("png laced", work, used, 0, 0, 0);
+    plain(100, 120, 20000, 100, 1);
+    reading("png laced in one", work, used, 0, 0, 0);
     reading("no picture", (const unsigned char *)"nothing here at all, really", 27, 0, 0, 0);
     reading("empty", (const unsigned char *)"", 0, 0, 0, 0);
     RELEASE(wic);

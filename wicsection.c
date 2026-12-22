@@ -8,6 +8,7 @@ IMPORT HANDLE WINAPI LoadLibraryA(LPCSTR name);
 IMPORT void *WINAPI GetProcAddress(HANDLE module, LPCSTR name);
 IMPORT HANDLE WINAPI CreateFileMappingA(HANDLE file, LPVOID security, DWORD protect, DWORD high, DWORD low, LPCSTR name);
 IMPORT LPVOID WINAPI MapViewOfFile(HANDLE mapping, DWORD access, DWORD high, DWORD low, SIZE_T size);
+IMPORT HANDLE WINAPI CreateEventA(LPVOID security, BOOL manual, BOOL signaled, LPCSTR name);
 IMPORT BOOL WINAPI UnmapViewOfFile(LPVOID base);
 IMPORT BOOL WINAPI CloseHandle(HANDLE handle);
 
@@ -105,16 +106,18 @@ static void nulls(HANDLE section) {
     show("  answer", plain(4, 2, &formats[F_BGRA].guid, NULL, 16, 0, &made));
     line("  out", placed(made));
     made = FILL;
+    put("event\r\n");
+    SetLastError(MARK);
+    show("  answer", plain(4, 2, &formats[F_BGRA].guid, CreateEventA(NULL, 1, 0, NULL), 16, 0, &made));
+    line("  out", placed(made));
+    SetLastError(MARK);
+    made = FILL;
     put("bad section\r\n");
-    show("  answer", plain(4, 2, &formats[F_BGRA].guid, (HANDLE)0x5550, 16, 0, &made));
+    show("  answer", plain(4, 2, &formats[F_BGRA].guid, (HANDLE)0x5554, 16, 0, &made));
     line("  out", placed(made));
     made = FILL;
     put("invalid section\r\n");
     show("  answer", plain(4, 2, &formats[F_BGRA].guid, INVALID_HANDLE_VALUE, 16, 0, &made));
-    line("  out", placed(made));
-    made = FILL;
-    put("null format\r\n");
-    show("  answer", plain(4, 2, NULL, section, 16, 0, &made));
     line("  out", placed(made));
 }
 

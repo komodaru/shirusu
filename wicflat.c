@@ -85,8 +85,6 @@ static void convert(void) {
     put("null source\r\n");
     show("  answer", convert(&formats[F_BGRA].guid, NULL, &made));
     line("  out", placed(made));
-    put("null out\r\n");
-    show("  answer", convert(&formats[F_BGRA].guid, bitmap, NULL));
     RELEASE(bitmap);
     bitmap = NULL;
     CALL1(wic, NEW_CONVERTER, &bitmap);

@@ -238,7 +238,7 @@ void entry(void) {
     line("  out", placed(info));
     show("out null", CALL2(wic, NEW_COMPONENT_INFO, &guid, NULL));
     for (i = 0; i < 0x50; i++) {
-        guid.Data4[7] = (BYTE)i;
+        guid.data4[7] = (unsigned char)i;
         all(&guid);
     }
     for (i = 0; i < sizeof others / sizeof *others; i++) {

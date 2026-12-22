@@ -43,13 +43,16 @@ static inline void ink(void) {
     SetLastError(MARK);
 }
 
-/* PNG の絵の覚え書きに、名前 `name` を二度尋ねる。 */
-static inline void noted(const char *name) {
+/* ファイル `number` の絵の覚え書きに、名前 `name` を二度尋ねる。 */
+static inline void asked(DWORD number, const char *name) {
     void *stream = NULL, *decoder = NULL, *frame = NULL, *reader = NULL;
     WCHAR text[32];
-    int i;
+    DWORD i, at = 0;
+    for (i = 0; i < number; i++) {
+        at += files[i].size;
+    }
     CALL1(wic, NEW_STREAM, &stream);
-    CALL2(stream, STREAM_FROM_MEMORY, small + files[0].size + files[1].size + files[2].size, files[3].size);
+    CALL2(stream, STREAM_FROM_MEMORY, small + at, files[number].size);
     CALL4(wic, DECODER_STREAM, stream, NULL, 0, &decoder);
     CALL2(decoder, DECODER_FRAME, 0, &frame);
     CALL1(frame, FRAME_METADATA, &reader);
@@ -70,14 +73,24 @@ static inline void noted(const char *name) {
     SetLastError(MARK);
 }
 
-/* 形式 `from` から `to` へ変換できるかを尋ねる。 */
-static inline void can(const char *name, DWORD from, DWORD to) {
+/* PNG の絵の覚え書きに、名前 `name` を二度尋ねる。 */
+static inline void noted(const char *name) {
+    asked(3, name);
+}
+
+/* 形式 `from` から GUID `to` の形式へ変換できるかを尋ねる。 */
+static inline void turns(const char *name, DWORD from, const GUID *to) {
     void *converter = NULL;
     BOOL answer = 2;
     CALL1(wic, NEW_CONVERTER, &converter);
     SetLastError(MARK);
-    show(name, CALL3(converter, CAN_CONVERT, &formats[from].guid, &formats[to].guid, &answer));
+    show(name, CALL3(converter, CAN_CONVERT, &formats[from].guid, to, &answer));
     line("  can", (DWORD)answer);
     RELEASE(converter);
     SetLastError(MARK);
+}
+
+/* 形式 `from` から `to` へ変換できるかを尋ねる。 */
+static inline void can(const char *name, DWORD from, DWORD to) {
+    turns(name, from, &formats[to].guid);
 }

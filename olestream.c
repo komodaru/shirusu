@@ -35,6 +35,13 @@ static void read(void *from, DWORD count) {
     bytes("  got", got, sizeof got);
 }
 
+/* 参照を一つ減らし、残りの数と最後のエラーを書く。 */
+static void drop(void *object) {
+    line("release", RELEASE(object));
+    line("  error", GetLastError());
+    SetLastError(MARK);
+}
+
 static void write(void *to, DWORD count) {
     DWORD done = FILLED;
     line("  count", count);
@@ -79,6 +86,7 @@ static void *block(void *in, DWORD from, DWORD count) {
     line("  size", GlobalSize(memory));
     line("  flags", GlobalFlags(memory));
     data = GlobalLock(memory);
+    line("  fixed", data == memory);
     bytes("  data", data + from, count);
     GlobalUnlock(memory);
     SetLastError(MARK);
@@ -138,16 +146,16 @@ static void creation(void) {
     read(in, 4);
     stat(in, 0);
     stat(in, 1);
-    line("release", RELEASE(in));
+    drop(in);
     memory = filled(20);
     in = over(memory, 0);
     stat(in, 1);
     read(in, 24);
     line("same block", block(in, 0, 20) == memory);
-    line("release", RELEASE(in));
+    drop(in);
     line("  size", GlobalSize(memory));
     in = over(memory, 1);
-    line("release", RELEASE(in));
+    drop(in);
     SetLastError(MARK);
     line("  size", GlobalSize(memory));
     line("  error", GetLastError());
@@ -163,20 +171,31 @@ static void creation(void) {
         memory = got;
         write(in, 3000);
         got = block(in, 0, 16);
-        line("release", RELEASE(in));
+        drop(in);
         memory = got;
     }
     line("  size", GlobalSize(memory));
     GlobalFree(memory);
     got = FILL;
-    in = over((void *)0x1234, 1);
-    if (placed(in) == 1) {
-        read(in, 4);
-        stat(in, 1);
-        line("release", RELEASE(in));
-    }
     show("block null", GetHGlobalFromStream(NULL, &got));
     line("  out", placed(got));
+}
+
+/* 書いて大きくした後も、動かせるブロックの手は同じか。 */
+static void handles(void) {
+    void *memory = filled(20), *in = over(memory, 1);
+    seek(in, 20, 0, 0);
+    write(in, 6000);
+    line("same block", block(in, 0, 24) == memory);
+    show("  set", CALL2(in, STREAM_SET_SIZE, 7, 0));
+    line("same block", block(in, 0, 7) == memory);
+    line("locked", GlobalLock(memory) != NULL);
+    seek(in, 0, 0, 0);
+    write(in, 40);
+    line("same block", block(in, 0, 8) == memory);
+    show("  set", CALL2(in, STREAM_SET_SIZE, 0, 0));
+    line("same block", block(in, 0, 1) == memory);
+    drop(in);
 }
 
 /* 大きくなる書き方ごとの、動かせるブロックの大きさ。 */
@@ -206,6 +225,16 @@ static void places(void) {
     show("read without count", CALL3(in, STREAM_READ, given + 40, 4, NULL));
     bytes("  room", given + 40, 6);
     where(in);
+    read(in, 0);
+    show("read null 0", CALL3(in, STREAM_READ, NULL, 0, NULL));
+    where(in);
+    seek(in, 0x7fffffffu, 0, 1);
+    seek(in, 0x7fffffffu, 0, 1);
+    seek(in, 0x7fffffffu, 0, 1);
+    seek(in, 0x80000000u, 0xffffffffu, 1);
+    seek(in, 0x80000000u, 0, 2);
+    seek(in, 0x7fffffffu, 0, 2);
+    read(in, 0);
     /* 終わりより後ろへ書くと、間に何が入るか。 */
     seek(in, 18, 0, 0);
     write(in, 4);
@@ -216,7 +245,7 @@ static void places(void) {
     stat(in, 1);
     write(in, 2);
     block(in, 0, 22);
-    block(in, 30, 2);
+    block(in, 22, 10);
     stat(in, 1);
     show("write without count", CALL3(in, STREAM_WRITE, given, 2, NULL));
     where(in);
@@ -251,10 +280,6 @@ static void sizes(void) {
     write(in, 2);
     block(in, 0, 24);
     stat(in, 1);
-    line("moved", GlobalReAlloc(block(in, 0, 0), 6, 2) != NULL);
-    stat(in, 1);
-    seek(in, 0, 0, 0);
-    read(in, 10);
     RELEASE(in);
 }
 
@@ -285,6 +310,14 @@ static void copying(void) {
     block(from, 0, 20);
     seek(from, 40, 0, 0);
     copy("copy past", from, to, 6, 0);
+    write(from, 0);
+    stat(from, 1);
+    seek(from, 40, 0, 0);
+    copy("copy at end", from, to, 0, 0);
+    seek(from, 5, 0, 0);
+    copy("copy 0", from, to, 0, 0);
+    copy("copy most", from, to, 0xffffffffu, 0xffffffffu);
+    stat(to, 1);
     seek(from, 1, 0, 0);
     show("copy without counts", CALL5(from, STREAM_COPY_TO, to, 2, 0, NULL, NULL));
     where(from);
@@ -300,16 +333,20 @@ static void copying(void) {
     seek(twin, 0, 0, 0);
     write(twin, 25);
     stat(from, 1);
+    seek(twin, 23, 0, 0);
+    seek(from, 1, 0, 0);
+    copy("copy twin", from, twin, 9, 0);
+    block(from, 0, 32);
     line("  add", ADDREF(twin));
     line("  release", RELEASE(twin));
     show("clone", CALL1(twin, STREAM_CLONE, &third));
     where(third);
-    line("release", RELEASE(from));
+    drop(from);
     read(third, 3);
     stat(twin, 1);
-    line("release", RELEASE(twin));
+    drop(twin);
     block(third, 0, 4);
-    line("release", RELEASE(third));
+    drop(third);
     RELEASE(to);
 }
 
@@ -328,13 +365,9 @@ static void others(void) {
     show("lock 0", CALL5(in, STREAM_LOCK, 0, 0, 0, 0, 0));
     show("clone null", CALL1(in, STREAM_CLONE, NULL));
     show("stat null", CALL2(in, STREAM_STAT, NULL, 1));
-    show("copy null", CALL5(in, STREAM_COPY_TO, NULL, 1, 0, NULL, NULL));
     show("block null out", GetHGlobalFromStream(in, NULL));
     show("read null 0", CALL3(in, STREAM_READ, NULL, 0, NULL));
-    show("read null", CALL3(in, STREAM_READ, NULL, 4, NULL));
-    where(in);
     show("write null 0", CALL3(in, STREAM_WRITE, NULL, 0, NULL));
-    show("write null", CALL3(in, STREAM_WRITE, NULL, 1, NULL));
 }
 
 void entry(void) {
@@ -345,6 +378,7 @@ void entry(void) {
     }
     SetLastError(MARK);
     creation();
+    handles();
     growth();
     places();
     sizes();

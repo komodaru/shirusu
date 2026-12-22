@@ -1,0 +1,383 @@
+/*
+ * IWICBitmapScaler の測定: Initialize の拒み方とその順・断った後の物の状態・源の参照の数、形式と補間ごとの答える形式、大きさの上限、
+ * CopyPalette の答え、CopyPixels の拒み方の表、源を後から変えたときに見える値、源がほかの変換のときの画素を書く。
+ */
+#include "wic.h"
+
+#define MODES 5
+
+static void *wic;
+
+static void *made(DWORD slot) {
+    void *object = NULL;
+    CALL1(wic, slot, &object);
+    SetLastError(MARK);
+    return object;
+}
+
+static void *memory(DWORD w, DWORD h, int format, void *data, DWORD stride) {
+    void *object = NULL;
+    CALL7(wic, NEW_BITMAP_MEMORY, w, h, &formats[format].guid, stride, stride * h, data, &object);
+    SetLastError(MARK);
+    return object;
+}
+
+static void copy(const char *name, void *source, const WICRECT *rect, DWORD stride, DWORD size) {
+    unsigned char pixels[64];
+    fill(pixels, 0xcc, sizeof pixels);
+    show(name, CALL4(source, COPY_PIXELS, rect, stride, size, pixels));
+    bytes("  pixels", pixels, sizeof pixels);
+}
+
+static void poke(void *source, DWORD value) {
+    void *held = NULL;
+    DWORD size, address;
+    CALL3(source, LOCK, NULL, 2, &held);
+    CALL2(held, LOCK_DATA, &size, &address);
+    *(DWORD *)address = value;
+    RELEASE(held);
+    SetLastError(MARK);
+}
+
+/* 結果の一文字: . は S_OK、i は E_INVALIDARG、o は桁あふれ、b は大きさ不足、a は据え付け中、? はほか。 */
+static void code(HRESULT hr) {
+    DWORD value = (DWORD)hr;
+    put(value == 0             ? "."
+        : value == 0x80070057u ? "i"
+        : value == 0x80070216u ? "o"
+        : value == 0x88982f8cu ? "b"
+        : value == 0x88982f0du ? "a"
+                               : "?");
+}
+
+static void palette_of(const char *name, void *source, void *palette) {
+    DWORD count = 0;
+    if (show(name, CALL1(source, COPY_PALETTE, palette)) == 0) {
+        CALL1(palette, PALETTE_COUNT, &count);
+        line("  count", count);
+    }
+}
+
+/* 新しい物を一度断らせ、源の参照の数と、もう一度の初期化の答えを見る。 */
+static void refused(const char *name, void *given, DWORD w, DWORD h, DWORD mode, void *source) {
+    void *scaler = made(NEW_SCALER);
+    put(name);
+    put("\r\n");
+    show("  init", CALL4(scaler, INITIALIZE, given, w, h, mode));
+    line("  source", references(source));
+    describe("  after", scaler);
+    copy("  copy", scaler, NULL, 16, 64);
+    show("  again", CALL4(scaler, INITIALIZE, source, 2, 2, 0));
+    line("  source", references(source));
+    describe("  after", scaler);
+    copy("  copy", scaler, NULL, 16, 64);
+    show("  third", CALL4(scaler, INITIALIZE, source, 1, 1, 0));
+    show("  null", CALL4(scaler, INITIALIZE, NULL, 0, 0, 9));
+    RELEASE(scaler);
+    line("  released", references(source));
+    SetLastError(MARK);
+}
+
+/* CopyPixels の拒み方の表。行は矩形、列は行の幅と大きさの組。 */
+static void table(void *source, DWORD row, unsigned char *pixels) {
+    static const WICRECT rects[] = {
+        {0, 0, 7, 3}, {0, 0, 1, 1}, {-1, 0, 1, 1}, {0, -1, 1, 1}, {0, 0, -1, 1}, {0, 0, 1, -1}, {0, 0, 0, 1},
+        {0, 0, 1, 0}, {0, 0, 0, 0}, {0, 0, 8, 1},  {7, 0, 1, 1},  {0, 3, 1, 1},  {1, 1, 6, 2},  {0, 2, 7, 2},
+    };
+    DWORD i, j, k;
+    for (i = 0; i <= sizeof rects / sizeof *rects; i++) {
+        put("  ");
+        put_hex(i);
+        put(" ");
+        for (j = 0; j < 6; j++) {
+            static const int strides[] = {-100, -1, 0, 1, 4, 100};
+            DWORD stride = j == 0 ? 0 : row + (DWORD)strides[j];
+            for (k = 0; k < 5; k++) {
+                DWORD size = k == 0 ? 0 : k == 1 ? row - 1 : k == 2 ? stride * 2 + row - 1 : k == 3 ? stride * 2 + row : 1024;
+                code(CALL4(source, COPY_PIXELS, i == 0 ? NULL : &rects[i - 1], stride, size, pixels));
+            }
+            put(" ");
+        }
+        put("\r\n");
+    }
+    SetLastError(MARK);
+}
+
+void entry(void) {
+    static unsigned char data[512], pixels[1024];
+    static const DWORD sizes[][2] = {
+        {1, 0x7fffffffu},  {1, 0x80000000u},  {0x7fffffffu, 1},  {0x80000000u, 1},  {0xffffffffu, 1},  {1, 0xffffffffu},
+        {0x08000000u, 1},  {0x07ffffffu, 1},  {0x20000000u, 1},  {0x1fffffffu, 1},  {0x3fffffffu, 1},  {1, 0x3fffffffu},
+        {1, 0x40000000u},  {65536, 65536},    {65535, 65535},    {65536, 16384},    {65536, 16383},    {0, 0xffffffffu},
+        {0xffffffffu, 0}, {0x80000000u, 0}, {0xffffffffu, 0xffffffffu},
+    };
+    static const int size_formats[] = {F_BW, F_GRAY8, F_BGR24, F_BGRA, 16};
+    DWORD colors[4] = {0xff102030u, 0x80ff4020u, 0xff00ff00u, 0xffffffffu};
+    void *source, *index, *palette, *got, *scaler, *middle, *held;
+    WICRECT rect;
+    DWORD i, j;
+    out = GetStdHandle(STD_OUTPUT_HANDLE);
+    wic = factory();
+    for (i = 0; i < sizeof data; i++) {
+        data[i] = (unsigned char)(i * 29 + 3 + i / 9);
+    }
+    palette = made(NEW_PALETTE);
+    got = made(NEW_PALETTE);
+    CALL2(palette, PALETTE_CUSTOM, colors, 4);
+
+    /* 初期化の拒み方 */
+    source = memory(5, 4, F_BGRA, data, 20);
+    CALL4(source, SET_RESOLUTION, 0, 0x40520000, 0, 0x40590000);
+    SetLastError(MARK);
+    refused("null", NULL, 2, 2, 0, source);
+    refused("null.zero", NULL, 0, 2, 0, source);
+    refused("null.mode", NULL, 2, 2, 5, source);
+    refused("width", source, 0, 2, 0, source);
+    refused("height", source, 2, 0, 0, source);
+    refused("mode", source, 2, 2, 5, source);
+    refused("mode.high", source, 2, 2, 0x7fffffff, source);
+    refused("mode.negative", source, 2, 2, 0xffffffffu, source);
+    refused("zero.mode", source, 0, 2, 5, source);
+    refused("large", source, 65536, 65536, 0, source);
+    refused("large.fant", source, 65536, 65536, 3, source);
+    refused("large.mode", source, 65536, 65536, 5, source);
+    for (i = 0; i < 4; i++) {
+        static const DWORD slots[] = {NEW_CONVERTER, NEW_CLIPPER, NEW_FLIP, NEW_SCALER};
+        middle = made(slots[i]);
+        refused("empty", middle, 2, 2, 1, source);
+        scaler = made(NEW_SCALER);
+        show("empty.zero", CALL4(scaler, INITIALIZE, middle, 0, 2, 1));
+        line("  middle", references(middle));
+        RELEASE(scaler);
+        scaler = made(NEW_SCALER);
+        show("empty.mode", CALL4(scaler, INITIALIZE, middle, 2, 2, 7));
+        line("  middle", references(middle));
+        RELEASE(scaler);
+        RELEASE(middle);
+        SetLastError(MARK);
+    }
+
+    /* 補間ごとの参照の数・照会・パレット */
+    for (i = 0; i < MODES; i++) {
+        for (j = 0; j < 2; j++) {
+            put(j == 0 ? "ready " : "same ");
+            put_hex(i);
+            put("\r\n");
+            scaler = made(NEW_SCALER);
+            show("  init", CALL4(scaler, INITIALIZE, source, j == 0 ? 7 : 5, j == 0 ? 3 : 4, i));
+            line("  source", references(source));
+            describe("  now", scaler);
+            line("  scaler", references(scaler));
+            CALL4(scaler, COPY_PIXELS, NULL, 28, 1024, pixels);
+            line("  source", references(source));
+            SetLastError(MARK);
+            palette_of("  palette", scaler, got);
+            show("  palette.null", CALL1(scaler, COPY_PALETTE, NULL));
+            show("  size.null", CALL2(scaler, GET_SIZE, NULL, &rect.x));
+            show("  format.null", CALL1(scaler, GET_FORMAT, NULL));
+            show("  resolution.null", CALL2(scaler, GET_RESOLUTION, NULL, NULL));
+            show("  copy.null", CALL4(scaler, COPY_PIXELS, NULL, 28, 1024, NULL));
+            show("  copy.null.short", CALL4(scaler, COPY_PIXELS, NULL, 1, 1, NULL));
+            RELEASE(scaler);
+            line("  released", references(source));
+            SetLastError(MARK);
+        }
+    }
+
+    /* 形式と補間 */
+    for (i = 0; i < FORMATS; i++) {
+        for (j = 0; j < MODES; j++) {
+            GUID format;
+            void *bits = memory(3, 2, (int)i, data, 24);
+            if (i >= FIRST_INDEXED) {
+                CALL1(bits, SET_PALETTE, palette);
+            }
+            fill(&format, 0xcc, 16);
+            put(formats[i].name);
+            put(" ");
+            put_hex(j);
+            put("\r\n");
+            SetLastError(MARK);
+            scaler = made(NEW_SCALER);
+            show("  init", CALL4(scaler, INITIALIZE, bits, 4, 3, j));
+            line("  source", references(bits));
+            CALL1(scaler, GET_FORMAT, &format);
+            put("  is=");
+            put_format(&format);
+            put("\r\n");
+            palette_of("  palette", scaler, got);
+            if (i != F_CMYK) {
+                fill(pixels, 0xcc, 192);
+                show("  copy", CALL4(scaler, COPY_PIXELS, NULL, 64, 192, pixels));
+                bytes("  first", pixels, 32);
+                bytes("  last", pixels + 128, 32);
+            }
+            RELEASE(scaler);
+            RELEASE(bits);
+            SetLastError(MARK);
+        }
+    }
+
+    /* 大きさの上限 */
+    for (i = 0; i < sizeof size_formats / sizeof *size_formats; i++) {
+        void *bits = memory(1, 1, size_formats[i], data, 8);
+        put("sizes ");
+        put(formats[size_formats[i]].name);
+        put(" ");
+        for (j = 0; j < sizeof sizes / sizeof *sizes; j++) {
+            scaler = made(NEW_SCALER);
+            code(CALL4(scaler, INITIALIZE, bits, sizes[j][0], sizes[j][1], 0));
+            RELEASE(scaler);
+        }
+        put("\r\n");
+        RELEASE(bits);
+        SetLastError(MARK);
+    }
+
+    /* CopyPixels の拒み方。二つ目は源に書く据え付けがある間。 */
+    for (i = 0; i < MODES; i++) {
+        scaler = made(NEW_SCALER);
+        CALL4(scaler, INITIALIZE, source, 7, 3, i);
+        put("table ");
+        put_hex(i);
+        put("\r\n");
+        table(scaler, 28, pixels);
+        held = NULL;
+        CALL3(source, LOCK, NULL, 2, &held);
+        put("locked ");
+        put_hex(i);
+        put("\r\n");
+        table(scaler, 28, pixels);
+        SetLastError(MARK);
+        copy("  copy", scaler, NULL, 28, 1024);
+        RELEASE(held);
+        RELEASE(scaler);
+        SetLastError(MARK);
+    }
+
+    /* 源を後から変える */
+    for (i = 0; i < MODES; i++) {
+        put("live ");
+        put_hex(i);
+        put("\r\n");
+        rect.x = rect.y = 0;
+        rect.w = 2;
+        rect.h = 1;
+        poke(source, 0xff010203u);
+        scaler = made(NEW_SCALER);
+        CALL4(scaler, INITIALIZE, source, 7, 3, i);
+        poke(source, 0xfff0e0d0u);
+        copy("  first", scaler, &rect, 28, 64);
+        poke(source, 0xff405060u);
+        copy("  second", scaler, &rect, 28, 64);
+        rect.x = 1;
+        copy("  moved", scaler, &rect, 28, 64);
+        rect.x = 5;
+        rect.y = 2;
+        copy("  corner", scaler, &rect, 28, 64);
+        CALL4(source, SET_RESOLUTION, 0, 0x40690000, 0, 0x40590000);
+        describe("  dpi", scaler);
+        CALL4(source, SET_RESOLUTION, 0, 0x40520000, 0, 0x40590000);
+        RELEASE(scaler);
+        SetLastError(MARK);
+    }
+
+    /* 源のパレット: 持たないまま初期化する、後から据える、後から変える、索引でない源が持つ */
+    for (i = 0; i < MODES; i++) {
+        put("palette ");
+        put_hex(i);
+        put("\r\n");
+        index = memory(3, 2, F_IDX2, data, 1);
+        scaler = made(NEW_SCALER);
+        show("  none", CALL4(scaler, INITIALIZE, index, 4, 1, i));
+        line("  source", references(index));
+        palette_of("  palette", scaler, got);
+        copy("  copy", scaler, NULL, 16, 64);
+        CALL1(index, SET_PALETTE, palette);
+        SetLastError(MARK);
+        palette_of("  set", scaler, got);
+        copy("  copy", scaler, NULL, 16, 64);
+        show("  again", CALL4(scaler, INITIALIZE, index, 4, 1, i));
+        RELEASE(scaler);
+        scaler = made(NEW_SCALER);
+        show("  had", CALL4(scaler, INITIALIZE, index, 4, 1, i));
+        palette_of("  palette", scaler, got);
+        copy("  copy", scaler, NULL, 16, 64);
+        colors[1] = 0xff778899u;
+        CALL2(palette, PALETTE_CUSTOM, colors, 4);
+        CALL1(index, SET_PALETTE, palette);
+        SetLastError(MARK);
+        copy("  changed", scaler, NULL, 16, 64);
+        colors[1] = 0x80ff4020u;
+        CALL2(palette, PALETTE_CUSTOM, colors, 4);
+        RELEASE(scaler);
+        RELEASE(index);
+        CALL1(source, SET_PALETTE, palette);
+        SetLastError(MARK);
+        scaler = made(NEW_SCALER);
+        CALL4(scaler, INITIALIZE, source, 2, 2, i);
+        palette_of("  direct", scaler, got);
+        RELEASE(scaler);
+        SetLastError(MARK);
+    }
+
+    /* ほかの変換の上と下 */
+    for (i = 0; i < 4; i++) {
+        for (j = 0; j < MODES; j++) {
+            void *bits = memory(5, 4, F_BGRA, data, 20);
+            void *under = NULL, *top;
+            CALL4(bits, SET_RESOLUTION, 0, 0x40520000, 0, 0x40590000);
+            if (i == 0) {
+                under = made(NEW_CONVERTER);
+                CALL7(under, INITIALIZE, bits, &formats[F_BGR24].guid, 0, NULL, 0, 0, 0);
+            } else if (i == 1) {
+                rect.x = rect.y = 1;
+                rect.w = 4;
+                rect.h = 2;
+                under = made(NEW_CLIPPER);
+                CALL2(under, INITIALIZE, bits, &rect);
+            } else if (i == 2) {
+                under = made(NEW_FLIP);
+                CALL2(under, INITIALIZE, bits, 1);
+            } else {
+                under = made(NEW_SCALER);
+                CALL4(under, INITIALIZE, bits, 3, 3, 4 - j);
+            }
+            put("over ");
+            put_hex(i);
+            put(" ");
+            put_hex(j);
+            put("\r\n");
+            SetLastError(MARK);
+            scaler = made(NEW_SCALER);
+            show("  init", CALL4(scaler, INITIALIZE, under, 3, 3, j));
+            line("  under", references(under));
+            line("  bits", references(bits));
+            describe("  now", scaler);
+            copy("  copy", scaler, NULL, 12, 64);
+            top = made(NEW_FLIP);
+            show("  flip", CALL2(top, INITIALIZE, scaler, 9));
+            copy("  copy", top, NULL, 12, 64);
+            RELEASE(top);
+            rect.x = rect.y = rect.w = rect.h = 1;
+            top = made(NEW_CLIPPER);
+            show("  clip", CALL2(top, INITIALIZE, scaler, &rect));
+            copy("  copy", top, NULL, 12, 64);
+            RELEASE(top);
+            top = NULL;
+            show("  cached", CALL3(wic, NEW_BITMAP_SOURCE, scaler, 1, &top));
+            copy("  copy", top, NULL, 12, 64);
+            RELEASE(top);
+            RELEASE(scaler);
+            RELEASE(under);
+            line("  bits", RELEASE(bits));
+            SetLastError(MARK);
+        }
+    }
+    RELEASE(palette);
+    RELEASE(got);
+    line("source", RELEASE(source));
+    line("wic.last", RELEASE(wic));
+    CoUninitialize();
+    ExitProcess(42);
+}

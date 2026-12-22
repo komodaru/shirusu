@@ -1,0 +1,172 @@
+/*
+ * WIC の工場を作って絵を扱った後に読み込まれている DLL を測るゲストの本体 (guest/wicmods.c・guest/wicdeeds.c。測り方は guest/madeset.h)。
+ *
+ * 読み込む側は、工場を作る関数 made_factory と、放した後の片付け finish、工場だけの行の名前 FACTORIES とその数 FIRST_ACT、終わりの行 ENDING を決めて
+ * から読み込む。工場だけの行の後は、その工場で guest/wicfiles.h の絵などを扱い、作った物を全て放す。
+ * - cmyk は CMYK への変換、cmyk-asked はその変換ができるかを尋ねるだけ (CanConvert)、scaler は大きさの変換、filename は名前からの読み込み。
+ * - gif-decoder・gif-frame・gif-pixels は GIF をデコーダー・絵・画素まで読む。
+ * - slash は GIF のファイルの覚え書きに "/" を尋ね、block は PNG の覚え書きの塊、xmp は XMP の塊を尋ねる。
+ * - 他は、絵を一つ、覚え書きの読み手とパレットと形式の変換を含めて読む。
+ */
+#include "wicmeta.h"
+#include "wicfiles.h"
+
+IMPORT HANDLE WINAPI CreateFileA(LPCSTR name, DWORD access, DWORD share, void *security, DWORD how, DWORD flags, HANDLE template);
+IMPORT BOOL WINAPI DeleteFileA(LPCSTR name);
+
+#define COUNT_OF(list) (sizeof(list) / sizeof(list)[0])
+
+enum { CMYK = FIRST_ACT, CMYK_ASKED, SCALED, NAMED, GIF_DECODER, GIF_FRAME, GIF_PIXELS, SLASH, BLOCK, XMP, PICTURES };
+static const char *const LABELS[] = {FACTORIES, "cmyk", "cmyk-asked", "scaler", "filename", "gif-decoder", "gif-frame", "gif-pixels", "slash", "block", "xmp", "bmp", "bmp8", "gif", "png", "png-plain", "jpeg", "jpeg-gray"};
+#define RELEASES(which) 1
+
+static const char *const NAMES[] = {
+    "advapi32.dll", "avrt.dll", "bcrypt.dll", "bcryptprimitives.dll", "cfgmgr32.dll", "clbcatq.dll", "coloradapterclient.dll",
+    "combase.dll", "coremessaging.dll", "crypt32.dll", "cryptbase.dll", "d2d1.dll", "d3d11.dll", "devobj.dll", "dwmapi.dll", "dwrite.dll",
+    "dxcore.dll", "dxgi.dll", "gdi32.dll", "gdi32full.dll", "icm32.dll", "imm32.dll", "kernel.appcore.dll", "ksuser.dll", "mscms.dll", "msctf.dll",
+    "msvcp_win.dll", "msvcrt.dll", "ole32.dll", "oleaut32.dll", "olepro32.dll", "photometadatahandler.dll", "powrprof.dll", "profapi.dll", "propsys.dll", "psapi.dll",
+    "rpcrt4.dll", "sechost.dll", "setupapi.dll", "shcore.dll", "shell32.dll", "shlwapi.dll", "ucrtbase.dll", "umpdc.dll", "user32.dll",
+    "uxtheme.dll", "version.dll", "win32u.dll", "windows.storage.dll", "windowscodecs.dll", "windowscodecsext.dll", "winmm.dll",
+    "wintrust.dll", "wldp.dll",
+};
+
+static __declspec(align(4)) unsigned char pixels[9 * 7 * 4];
+
+/* 源を形式 `format` にして全て写す。 */
+static HRESULT converted(void *source, const GUID *format) {
+    void *converter = NULL;
+    HRESULT hr;
+    CALL1(wic, NEW_CONVERTER, &converter);
+    CALL7(converter, INITIALIZE, source, format, 0, NULL, 0, 0, 0);
+    hr = CALL4(converter, COPY_PIXELS, NULL, 9 * 4, sizeof pixels, pixels);
+    RELEASE(converter);
+    return hr;
+}
+
+/* 源を半分の大きさにして写す。 */
+static HRESULT scaled(void *source) {
+    void *scaler = NULL;
+    HRESULT hr;
+    CALL1(wic, NEW_SCALER, &scaler);
+    CALL4(scaler, INITIALIZE, source, 4, 3, 3);
+    hr = CALL4(scaler, COPY_PIXELS, NULL, 9 * 4, sizeof pixels, pixels);
+    RELEASE(scaler);
+    return hr;
+}
+
+/* 絵の読み方のどこまでを行うか。 */
+enum { DECODER_ONLY, FRAME_ONLY, PIXELS_ONLY, WHOLE };
+
+/* 絵 `number` のファイルをメモリから `depth` まで読む (WHOLE は、覚え書きの読み手とパレットを作って画素を写す)。 */
+static HRESULT picture(DWORD number, int depth) {
+    void *stream = NULL, *decoder = NULL, *frame = NULL, *reader = NULL, *palette = NULL;
+    HRESULT hr;
+    DWORD i, at = 0;
+    for (i = 0; i < number; i++) {
+        at += files[i].size;
+    }
+    CALL1(wic, NEW_STREAM, &stream);
+    CALL2(stream, STREAM_FROM_MEMORY, small + at, files[number].size);
+    hr = CALL4(wic, DECODER_STREAM, stream, NULL, 0, &decoder);
+    if (depth != DECODER_ONLY) {
+        hr = CALL2(decoder, DECODER_FRAME, 0, &frame);
+        if (depth == WHOLE) {
+            if (CALL1(frame, FRAME_METADATA, &reader) == 0) {
+                RELEASE(reader);
+            }
+            CALL1(wic, NEW_PALETTE, &palette);
+            CALL1(frame, COPY_PALETTE, palette);
+            RELEASE(palette);
+        }
+        if (depth != FRAME_ONLY) {
+            hr = converted(frame, &formats[F_PBGRA].guid);
+        }
+        RELEASE(frame);
+    }
+    RELEASE(decoder);
+    RELEASE(stream);
+    return hr;
+}
+
+/* 絵のファイルを名前で読む。 */
+static HRESULT named(void) {
+    static const WCHAR path[] = {'w', 'i', 'c', 'm', 'o', 'd', 's', '.', 't', 'm', 'p', 0};
+    void *decoder = NULL;
+    HRESULT hr;
+    DWORD done = 0;
+    HANDLE file = CreateFileA("wicmods.tmp", 0x40000000u, 0, NULL, 2, 0x80, NULL);
+    WriteFile(file, small, files[0].size, &done, NULL);
+    CloseHandle(file);
+    hr = CALL5(wic, DECODER_FILE, path, NULL, 0x80000000u, 0, &decoder);
+    if (decoder != NULL) {
+        RELEASE(decoder);
+    }
+    DeleteFileA("wicmods.tmp");
+    return hr;
+}
+
+/* 絵 `number` のファイルか一つ目の絵 (`inner`) の覚え書きに、名前 `name` を尋ねる。 */
+static HRESULT noted(DWORD number, int inner, const char *name) {
+    void *stream = NULL, *decoder = NULL, *frame = NULL, *reader = NULL;
+    WCHAR text[32];
+    DWORD value[8] = {0};
+    HRESULT hr;
+    DWORD i, at = 0;
+    for (i = 0; i < number; i++) {
+        at += files[i].size;
+    }
+    CALL1(wic, NEW_STREAM, &stream);
+    CALL2(stream, STREAM_FROM_MEMORY, small + at, files[number].size);
+    CALL4(wic, DECODER_STREAM, stream, NULL, 0, &decoder);
+    if (inner) {
+        CALL2(decoder, DECODER_FRAME, 0, &frame);
+        CALL1(frame, FRAME_METADATA, &reader);
+        RELEASE(frame);
+    } else {
+        CALL1(decoder, DECODER_METADATA, &reader);
+    }
+    widen(text, name);
+    hr = CALL2(reader, READER_GET, text, value);
+    if (hr == 0) {
+        RELEASE((void *)value[2]);
+    }
+    RELEASE(reader);
+    RELEASE(decoder);
+    RELEASE(stream);
+    return hr;
+}
+
+static HRESULT make(DWORD which, void **object) {
+    void *bitmap = NULL, *converter = NULL;
+    HRESULT hr = made_factory(which, object);
+    BOOL can = FALSE;
+    if (which < FIRST_ACT) {
+        return hr;
+    }
+    wic = *object;
+    switch (which) {
+    case CMYK:
+    case SCALED:
+        CALL5(wic, NEW_BITMAP, 9, 7, &formats[F_BGR24].guid, 1, &bitmap);
+        hr = which == CMYK ? converted(bitmap, &formats[F_CMYK].guid) : scaled(bitmap);
+        RELEASE(bitmap);
+        return hr;
+    case CMYK_ASKED:
+        CALL1(wic, NEW_CONVERTER, &converter);
+        hr = CALL3(converter, CAN_CONVERT, &formats[F_BGR24].guid, &formats[F_CMYK].guid, &can);
+        RELEASE(converter);
+        return hr;
+    case NAMED:
+        return named();
+    case SLASH:
+        return noted(2, 0, "/");
+    case BLOCK:
+        return noted(3, 1, "/iTXt");
+    case XMP:
+        return noted(3, 1, "/iTXt/xmp");
+    default:
+        return which < PICTURES ? picture(2, (int)(which - GIF_DECODER)) : picture(which - PICTURES, WHOLE);
+    }
+}
+
+#include "madeset.h"

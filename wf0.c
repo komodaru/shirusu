@@ -1,2 +1,2 @@
 #include "wfirst.h"
-static void run(void) { open("nothing", "nothing here at all", 19); good(0); open("nothing", "nothing here at all", 19); good(2); good(2); can(); unknown(); }
+static void run(void) { can(); good(0); unknown(); good(0); good(2); }

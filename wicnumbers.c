@@ -19,12 +19,22 @@ static const char *const png[] = {
     "/{guid=00000000-0000-0000-0000-000000000000}", "/[1]{wstr=tEXt}/{str=Title}", "/[1]", "/[4294967294]tEXt", "/[00000000000000000001]tEXt", "/[18446744073709551617]tEXt", "/{wstr=none}", "/{wstr=none}[x]", "/{ushort=1}[x]",
     "/{ushort=1}/", "/{str=tEXt}[x]", "/{str=tEXt}/", "/{str=", "/{ushort=x", "/{ushort=1", "/tEXt{str=x", "/tEXt\\[1]", "/tEXt\\{", "/{wstr=tE\\Xt}", "/{wstr\\=tEXt}", "/{wstr=tEXt\\", "/{wstr=tEXt\\}", "/sRGB/Rendering\\Intent",
     "/sRGB/\\/", "/tEXt/\\", "/\\", "/tEXt/{str=Soft\\\\ware}", "/tEXt/{str=Soft=ware}", "/tEXt/{str=Soft{ware}", "/tEXt/{str==}", "/bKGD/", "/bKGD/{ushort=1}", "/tIME/{ushort=6}", "/tIME/{ushort=7}",
+    "/[2147483647]tEXt", "/[2147483648]tEXt", "/[4294967293]tEXt", "/[1000000000]tEXt", "/[3000000000]tEXt", "/tEXt[2147483647]", "/tEXt{}[1]/{str=Title}", "/tEXt[1]{}/{str=Title}", "/[1]tEXt{}/{str=Title}", "/tEXt{}{}",
+    "/tEXt{}x", "/tEXt{}/", "/tEXt{}{str=x}", "/tEXt/{str=Software}{}", "/tEXt/{str=Software}{str=x}", "/tEXt/Software{str=x}", "/tEXt/Software{str=Software}", "/tEXt/Software{ushort=1}", "/tEXt/Software{ushort=x}",
+    "/tEXt/{str=Software}x/y", "/tEXt/{str=Software}[0]x", "/tEXt/{str=Software}{}x", "/tEXt/{str=Software}{}/", "/tEXt/{str=Software}{}[0]", "/tEXt/{}{str=Software}", "/tEXt/{}Software", "/tEXt/{str=none}x",
+    "/tEXt/{str=none}x/y", "/sRGB/RenderingIntent{str=x}", "/sRGB/RenderingIntent{ushort=1}", "/sRGB/{ushort=1}{ushort=2}", "/sRGB/{ushort=2}{ushort=1}", "/sRGB/{}{ushort=1}", "/sRGB/{}RenderingIntent", "/sRGB/{ushort=1}{x}",
+    "/sRGB/none{str=x}", "/sRGB/none{x}", "/iTXt/xmp{str=x}", "/iTXt/xmp{}x", "/iTXt/xmp{}/x", "/iTXt/xmp[0]x", "/iTXt/{wstr=xmp}x", "/iTXt/{str=xmp}x", "/iTXt/{str=xmp}[0]", "/iTXt/{str=xmp}/x", "/iTXt/{ushort=6}/x",
+    "/iTXt/{ushort=6}/{ushort=1}", "/unknown/{}{}", "/unknown/{}x", "/unknown/{}{str=x}", "/unknown/x{}", "/unknown/{str=x}{}", "/{}{wstr=tEXt}", "/{str=x}{wstr=tEXt}", "/none{x}", "/none{}", "/none{str=x}", "/{ushort=x}{x}",
+    "/[1]tEXt[x]", "/[1]{wstr=tEXt}[x]", "/[x]{x}", "/tEXt[x]{x}", "/tEXt{x}[x]", "/tEXt{str=x}[x]", "/tEXt{}[x]", "/none[1]", "/tEXt{guid=none}", "/tEXt{ushort=x}", "/tEXt{ushort=1}", "/sRGB/none{guid=none}", "/sRGB/tEXt{str=x}",
+    "/sRGB/tEXt{}", "/tEXt/{str=Software}\\", "/tEXt/{str=Software}]",
 };
 
 static const char *const jpeg[] = {
     "/app0/[0]", "/app0/[0]{}", "/app0/{}/", "/app0/{}[0]", "/app0/{ushort=0}[0]", "/app0/{ushort=0}[1]", "/app0/{ushort=0}[x]", "/app0/{ushort=0}{}", "/app0/{ushort=9}/", "/app0/x/", "/app0/[0]x", "/app0/tEXt", "/app0/[0]tEXt",
     "/app0/{guid=568D8936-C0A9-4923-905D-DF2B38238FBC}", "/app0/{str=}", "/app0/{wstr=}", "/app0/{ushort=x}/", "/app0/{ushort=1", "/app0/{ushort=x", "/app0/{ushort=1\\}", "/app0/{ushort=\\1}", "/app0/{ushort=1}2", "/com/[0]",
     "/com/{str=}", "/com/{wstr=}", "/com/{str=textentry}",
+    "/app0/{ushort=0}{ushort=1}", "/app0/{ushort=1}{ushort=0}", "/app0/{}{ushort=1}", "/app0/{}1", "/app0/{ushort=0}{str=x}", "/app0/{ushort=0}{ushort=x}", "/app0/{ushort=9}{ushort=0}", "/app0/{ushort=0}{}/", "/app0/{ushort=0}x/",
+    "/com/TextEntry{str=x}", "/luminance/TableEntry{}",
 };
 
 /* 数の書き方。頭に /app0/ を付けて尋ねる。 */
@@ -32,7 +42,7 @@ static const char *const numbers[] = {
     "{ushort=+ 1}", "{ushort=- 0 }", "{ushort= (0)}", "{ushort=(0) }", "{ushort=-(0)}", "{ushort=(0-)}", "{ushort=(+0)}", "{ushort=-0-}", "{ushort=0+ }", "{ushort=0-}", "{ushort=1,0,0}", "{ushort=1,e0}", "{ushort=1.5,}",
     "{ushort=1.,5}", "{ushort=.,1}", "{ushort=.1,}", "{ushort=1e1,0}", "{ushort=1e+}", "{ushort=1e-}", "{ushort=1e0 }", "{ushort=1e0-}", "{ushort=1e0+}", "{ushort=(1e0)}", "{ushort=-0e0}", "{ushort=+0.4}", "{ushort=1.e0}",
     "{ushort=1.e}", "{ushort=.e0}", "{ushort=.0e0}", "{ushort=-}", "{ushort=+}", "{ushort=()}", "{ushort=( )}", "{ushort= }", "{ushort=(}", "{ushort=)}", "{ushort=,}", "{ushort=1e0.5}", "{ushort=1e0e0}", "{ushort=1\x7f}",
-    "{ushort=1\f}", "{ushort=\f1}", "{ushort=\v1}", "{ushort=\xa0\" \"1}", "{ushort=1\xa0}", "{ushort=1\n}", "{ushort=\x1c\" \"1}", "{ushort=\x85 1}", "{ushort=1a}", "{ushort=a1}", "{ushort=0b1}", "{ushort=1h}", "{ushort=1f}",
+    "{ushort=1\f}", "{ushort=\f1}", "{ushort=\v1}", "{ushort=1\xa0}", "{ushort=1\n}", "{ushort=\x85 1}", "{ushort=1a}", "{ushort=a1}", "{ushort=0b1}", "{ushort=1h}", "{ushort=1f}",
     "{ushort=1L}", "{ushort=1e0d0}", "{ushort=1D+0}", "{ushort=1.0e+0}", "{ushort=+&H1}", "{ushort=&H 1}", "{ushort=& H1}", "{ushort=&H1.0}", "{ushort=&H+1}", "{ushort=&O}", "{ushort=&}", "{ushort=&O 1}", "{ushort=&O177777}",
     "{ushort=&O200000}", "{ushort=&O0001}", "{ushort=&7}", "{ushort=&8}", "{ushort=&H00000001}", "{ushort=&H000000001}", "{ushort=&H0000000000001}", "{ushort=&Hffff}", "{ushort=&HaBcD}", "{ushort=&H0010001}",
     "{ushort=&O00000000000000000000001}", "{ushort=0e5}", "{ushort=0e28}", "{ushort=0e29}", "{ushort=0e100}", "{ushort=0e308}", "{ushort=0e309}", "{ushort=0e398}", "{ushort=1e-99}", "{ushort=1e-1000}", "{ushort=1e-32768}",
@@ -53,6 +63,28 @@ static const char *const numbers[] = {
     "{int=0,0}", "{uint=&HFFFF}", "{uint=&H10000}", "{uint=4294967295}", "{uint=4294967295.4}", "{uint=4294967295.5}", "{uint=-0.5}", "{uint=-0.6}", "{short=&HFFFE}", "{short=&H7FFF}", "{short=&H8000}", "{short=&HFFFFFFFF}",
     "{short=&HFFFF0001}", "{short=32767.4}", "{short=32767.5}", "{short=-32768.5}", "{short=-32768.6}", "{char=&H7F}", "{char=&H80}", "{char=&H00FF}", "{char=&HFFFF}", "{char=&HFFFFFFFF}", "{char=127.4}", "{char=127.5}",
     "{char=-128.5}", "{char=-128.6}", "{char=-0.5}", "{uchar=&HFFFF}", "{uchar=&H0001}", "{uchar=255.4}", "{uchar=255.5}", "{uchar=-0.5}", "{uchar=-0.6}", "{uchar=A}",
+    "{ushort=\xa0 1}", "{ushort=\x1c 1}", "{ushort=\x1f 1}", "{ushort=\x85\xa0 1}", "{ushort=0e6}", "{ushort=0e7}", "{ushort=0e8}", "{ushort=0e9}", "{ushort=0e10}", "{ushort=0e11}", "{ushort=0e12}", "{ushort=0e13}",
+    "{ushort=0e14}", "{ushort=0e15}", "{ushort=0e16}", "{ushort=0e17}", "{ushort=0e18}", "{ushort=0e19}", "{ushort=0e20}", "{ushort=0e21}", "{ushort=0e22}", "{ushort=0e23}", "{ushort=0e24}", "{ushort=0e25}", "{ushort=0e26}",
+    "{ushort=0e27}", "{ushort=00e5}", "{ushort=0.0e20}", "{ushort=0.00e21}", "{ushort=0,0e18}", "{ushort=1e5}", "{ushort=1e18}", "{ushort=1e-99999}", "{ushort=1e-100000}", "{ushort=1e-999999}", "{ushort=1e-1000000}",
+    "{ushort=1e00000000001}", "{ushort=1e-00000000000001}", "{ushort=1e2147483647}", "{ushort=1e-2147483647}", "{ushort=1e-2147483648}", "{ushort=1e-65536}", "{ushort=1e32767}", "{ushort=0e32767}", "{ushort=&HFFFFFFFF}",
+    "{ushort=&HFFFF8000}", "{ushort=&H1000000000}", "{ushort=&H100000000}", "{ushort=&O37777777777}", "{ushort=&O40000000000}", "{ushort=&O77777777777}", "{ushort=&O100000000000}", "{ushort=&O1000000000000}",
+    "{ushort=&H10000000000}", "{ushort=&H100000000000}", "{uint=4294967295.6}", "{uint=4294967295.9}", "{uint=4294967295.50001}", "{uint=4294967296.1}", "{uint=4294967294.5}", "{uint=0e10}", "{uint=0e11}", "{uint=0e19}",
+    "{uint=0e20}", "{uint=0e21}", "{uint=&O37777777777}", "{uint=&O40000000000}", "{uint=&O77777777777}", "{uint=&O100000000000}", "{uint=&H1000000000}", "{uint=&H10000000000}", "{uint=&H100000000000}", "{ulong=4294967295}",
+    "{ulong=4294967295.5}", "{ulong=4294967295.6}", "{ulong=4294967296}", "{ulong=&H1000000000}", "{ulong=&O100000000000}", "{long=2147483647}", "{long=2147483648}", "{long=4294967295}", "{long=-2147483648}", "{long=-2147483649}",
+    "{long=2147483647.5}", "{long=0e20}", "{int=0e9}", "{int=0e10}", "{int=0e11}", "{int=0e19}", "{int=0e20}", "{int=&O37777777777}", "{int=&O100000000000}", "{short=&HFFFF8000}", "{short=&HFFFF7FFF}", "{short=&H80000000}",
+    "{short=0e10}", "{short=0e11}", "{short=0e19}", "{short=0e20}", "{char=&HFF80}", "{char=&HFF7F}", "{char=&H8001}", "{char=&HFFFFFF80}", "{char=&HFFFFFF7F}", "{char=&H100}", "{char=0e10}", "{char=0e11}", "{char=0e19}",
+    "{char=0e20}", "{uchar=&HFFFFFFFF}", "{uchar=&HFFFFFF00}", "{uchar=0e10}", "{uchar=0e11}", "{uchar=0e19}", "{uchar=0e20}", "{double=2.50000000000000023}", "{double=2.500000000000000223}", "{double=2.5000000000000002221}",
+    "{double=2.50000000000000022205}", "{double=2.500000000000000222045}", "{double=2.500000000000000222044605}", "{double=2.500000000000000222044604926}", "{double=2.5000000000000002220446049251}",
+    "{double=2.50000000000000022204460492504}", "{double=2.500000000000000222044604925032}", "{double=2.5000000000000002220446049250314}", "{double=2.5000000000000002220446049250313081}",
+    "{double=2.500000000000000222044604925031308084727}", "{double=&H1000000000}", "{double=&H10000000000}", "{double=&H100000000000}", "{double=&H1000000000000}", "{double=&O100000000000}", "{double=&O1000000000000}",
+    "{double=0e32767}", "{double=1e-32768}", "{double=&H80000000}", "{float=&H1000000000}", "{float=&H100000000}", "{float=&H80000000}", "{float=&O100000000000}", "{float=0.50000002980232242}", "{float=0.50000002980232239}",
+    "{float=0e32767}",
+};
+
+/* 新しいデコーダーごとに一つだけ尋ねる。iTXt は二つ目の tEXt より前に居るので、そこまで塊を作ると最後のエラーが 0 になる。 */
+static const char *const fresh[] = {
+    "/tEXt[1]x/{str=Title}", "/tEXt[1]{str=x}/{str=Title}", "/tEXt[1][0]/{str=Title}", "/[1]tEXt[0]/{str=Title}", "/[1]tEXt[x]/{str=Title}", "/[1]tEXt{str=x}", "/[1]tEXt{}x", "/[1]tEXt]", "/{wstr=tEXt}[1]x", "/[9]tEXt/{x}",
+    "/none", "/[1]tEXt/{x}", "/[1]tEXt", "/[1]tEXt/none", "/unknown", "/{guid=1B7CFAF4-713F-473C-BBCD-6137425FAEAF}", "/iTXt/[x]none", "/iTXt/none/{x}",
 };
 
 static void tell(void *reader, const char *text) {
@@ -89,6 +121,16 @@ void entry(void) {
             text[at + 6] = 0;
             tell(reader, text);
         }
+        RELEASE(reader);
+        RELEASE(frame);
+        RELEASE(decoder);
+    }
+    put("fresh\r\n");
+    for (k = 0; k < sizeof fresh / sizeof *fresh; k++) {
+        void *decoder = decoder_of(small, files[0].size), *frame, *reader;
+        CALL2(decoder, DECODER_FRAME, 0, &frame);
+        CALL1(frame, FRAME_METADATA, &reader);
+        tell(reader, fresh[k]);
         RELEASE(reader);
         RELEASE(frame);
         RELEASE(decoder);

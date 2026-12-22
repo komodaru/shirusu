@@ -264,6 +264,29 @@ void entry(void) {
         SetLastError(MARK);
     }
 
+    /* 向きの変換が、断った源に残す参照の数。行は源の種類 (最後は補間を断った大きさの変換)、列は向き。 */
+    for (i = 0; i < 5; i++) {
+        static const DWORD slots[] = {NEW_CONVERTER, NEW_CLIPPER, NEW_FLIP, NEW_SCALER, NEW_SCALER};
+        put("turned ");
+        put_hex(i);
+        put(" ");
+        for (j = 0; j < 7; j++) {
+            static const DWORD turns[] = {0, 1, 2, 3, 8, 9, 16};
+            middle = made(slots[i]);
+            if (i == 4) {
+                CALL4(middle, INITIALIZE, source, 1, 1, 5);
+            }
+            scaler = made(NEW_FLIP);
+            CALL2(scaler, INITIALIZE, middle, turns[j]);
+            RELEASE(scaler);
+            put_hex(references(middle));
+            put(" ");
+            RELEASE(middle);
+        }
+        put("\r\n");
+        SetLastError(MARK);
+    }
+
     /* 補間かパレットを断った後の形式 */
     for (i = 0; i < 9; i++) {
         static const int from[] = {F_BGRA, 2, F_GRAY8, F_GRAY16, F_BGR565, 12, F_RGBA64, F_IDX4, F_IDX4};

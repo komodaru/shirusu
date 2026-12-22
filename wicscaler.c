@@ -160,15 +160,15 @@ void entry(void) {
         {0xffffffffu, 0}, {0x80000000u, 0}, {0xffffffffu, 0xffffffffu},
     };
     static const DWORD modes[] = {
-        0, 1, 2, 3, 4, 5, 6, 7, 8, 16, 31, 0x100, 0x40000000u, 0x7ffffff0u, 0x7ffffffcu, 0x7ffffffdu, 0x7ffffffeu, 0x7fffffffu, 0x80000000u, 0x80000001u,
+        0, 1, 2, 3, 4, 5, 6, 7, 8, 16, 31, 0x100, 0x40000000u, 0x7ffffffcu, 0x7ffffffdu, 0x7ffffffeu, 0x7fffffffu, 0x80000000u, 0x80000001u,
         0x80000002u, 0x80000003u, 0x80000004u, 0x80000005u, 0x8fffffffu, 0xbfffffffu, 0xefffffffu, 0xfffffff0u,
         0xfffffffeu, 0xffffffffu,
     };
-    static const int size_formats[] = {F_BW, F_GRAY8, F_BGR24, F_BGRA, 16};
+    static const int size_formats[] = {F_BW, F_GRAY8, F_BGR24, F_BGRA, F_RGBA64};
     DWORD colors[4] = {0xff102030u, 0x80ff4020u, 0xff00ff00u, 0xffffffffu};
     void *source, *index, *palette, *got, *scaler, *middle, *held;
     WICRECT rect;
-    DWORD i, j;
+    DWORD i, j, k;
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     wic = factory();
     for (i = 0; i < sizeof data; i++) {
@@ -244,7 +244,19 @@ void entry(void) {
                                     : CALL3(wic, NEW_BITMAP_SOURCE, middle, j - 4, &scaler));
             line("  middle", references(middle));
             if (scaler != NULL) {
+                /* 断った後の物の状態と、もう一度の初期化 */
+                for (k = 0; k < 2; k++) {
+                    describe("  state", scaler);
+                    show("  again", j == 0   ? CALL7(scaler, INITIALIZE, source, &formats[F_BGRA].guid, 0, NULL, 0, 0, 0)
+                                    : j == 1 ? CALL2(scaler, INITIALIZE, source, &rect)
+                                    : j == 2 ? CALL2(scaler, INITIALIZE, source, 1)
+                                             : CALL4(scaler, INITIALIZE, source, 1, 1, 0));
+                    line("  middle", references(middle));
+                    line("  source", references(source));
+                }
                 RELEASE(scaler);
+                line("  released", references(middle));
+                line("  source", references(source));
             }
             SetLastError(MARK);
         }
@@ -283,7 +295,12 @@ void entry(void) {
     for (i = 0; i < FORMATS; i++) {
         for (j = 0; j < MODES; j++) {
             GUID format;
-            void *bits = memory(3, 2, (int)i, data, 24);
+            void *bits;
+            /* 単精度の小数の形式で答える組は、kikizake の記録で確かめる。 */
+            if (j == 3 && (i == F_GRAY16 || i == F_RGBA64)) {
+                continue;
+            }
+            bits = memory(3, 2, (int)i, data, 24);
             if (i >= FIRST_INDEXED) {
                 CALL1(bits, SET_PALETTE, palette);
             }

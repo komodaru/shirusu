@@ -8,7 +8,8 @@
  * - slash は PNG の絵の覚え書きに "/" で始まらない名前を尋ね、block は覚え書きの塊、xmp は XMP の塊を尋ねる。
  * - lazy は IWICBitmap を必要なときに置く形で作り (copied は写し、locked は Lock まで)、eager はすぐに置く形で作る。memory は画素を渡して作る。
  * - half から kept-eager は、JPEG の絵を、半分 (half) か他の (scaled) 大きさ、切り抜き、90 度の回転、索引の形式 (indexed) か CMYK (inked) への変換で写す。sampled は絵からパレットを
- *   選び、kept は絵から IWICBitmap を必要なときに読む形で作り (copied は写しまで)、kept-eager はすぐに読む形で作る。
+ *   選び、kept は絵から IWICBitmap を必要なときに読む形で作り (copied は写しまで)、kept-eager はすぐに読む形で作る。view は絵を毎回読む
+ *   形で作って、写すか Lock する。
  * - 他は、絵を一つ、覚え書きの読み手とパレットと形式の変換を含めて読む。
  */
 #include "wicmeta.h"
@@ -21,9 +22,9 @@ IMPORT BOOL WINAPI DeleteFileA(LPCSTR name);
 
 /* ビットマップと、読んだ絵への動作。 */
 enum { LAZY, LAZY_COPIED, LAZY_LOCKED, EAGER, FROM_MEMORY, FROM_MEMORY_COPIED, BITMAP_ACTS };
-enum { SCALED_HALF, SCALED_OTHER, CLIPPED, TURNED, INDEXED, INKED, SAMPLED, KEPT_LAZY, KEPT_LAZY_COPIED, KEPT_EAGER, FRAME_ACTS };
+enum { SCALED_HALF, SCALED_OTHER, CLIPPED, TURNED, INDEXED, INKED, SAMPLED, KEPT_LAZY, KEPT_LAZY_COPIED, KEPT_EAGER, VIEW_COPIED, VIEW_LOCKED, FRAME_ACTS };
 enum { CMYK = FIRST_ACT, CMYK_ASKED, CMYK_BACK, CMYK_SAME, SCALED, NAMED, GIF_DECODER, GIF_FRAME, GIF_PIXELS, SLASH, BLOCK, XMP, ON_BITMAPS, ON_FRAMES = ON_BITMAPS + BITMAP_ACTS, PICTURES = ON_FRAMES + FRAME_ACTS };
-static const char *const LABELS[] = {FACTORIES, "cmyk", "cmyk-asked", "cmyk-back", "cmyk-same", "scaler", "filename", "gif-decoder", "gif-frame", "gif-pixels", "slash", "block", "xmp", "lazy", "lazy-copied", "lazy-locked", "eager", "memory", "memory-copied", "half", "scaled", "clipped", "turned", "indexed", "inked", "sampled", "kept", "kept-copied", "kept-eager", "bmp", "bmp8", "gif", "png", "png-plain", "jpeg", "jpeg-gray"};
+static const char *const LABELS[] = {FACTORIES, "cmyk", "cmyk-asked", "cmyk-back", "cmyk-same", "scaler", "filename", "gif-decoder", "gif-frame", "gif-pixels", "slash", "block", "xmp", "lazy", "lazy-copied", "lazy-locked", "eager", "memory", "memory-copied", "half", "scaled", "clipped", "turned", "indexed", "inked", "sampled", "kept", "kept-copied", "kept-eager", "view-copied", "view-locked", "bmp", "bmp8", "gif", "png", "png-plain", "jpeg", "jpeg-gray"};
 #define MASKED 31u
 
 static const char *const NAMES[] = {
@@ -202,10 +203,14 @@ static HRESULT on_frame(DWORD act) {
         hr = CALL3(made, PALETTE_BITMAP, frame, 4, 0);
         break;
     default:
-        hr = CALL3(wic, NEW_BITMAP_SOURCE, frame, act == KEPT_EAGER ? 2 : 1, &made);
+        hr = CALL3(wic, NEW_BITMAP_SOURCE, frame, act == KEPT_EAGER ? 2 : act == VIEW_COPIED || act == VIEW_LOCKED ? 0 : 1, &made);
         break;
     }
-    if (hr == 0 && act != SAMPLED && act != KEPT_LAZY && act != KEPT_EAGER) {
+    if (act == VIEW_LOCKED) {
+        void *lock = NULL;
+        hr = CALL3(made, LOCK, NULL, 1, &lock);
+        RELEASE(lock);
+    } else if (hr == 0 && act != SAMPLED && act != KEPT_LAZY && act != KEPT_EAGER) {
         hr = CALL4(made, COPY_PIXELS, NULL, 9 * 4, sizeof pixels, pixels);
     }
     if (made != NULL) {

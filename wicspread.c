@@ -124,5 +124,19 @@ void entry(void) {
         copy(target, F_IDX8, 0x7271);
         RELEASE(target);
     }
+    /* 狭い行を挟んだあとの広い行。残った誤差がどこまで消えるか */
+    for (i = 0; i < 3; i++) {
+        put("wake\r\n");
+        source = noise(F_BGRA, 64);
+        for (j = 0; j < 30; j++) {
+            line(" narrow", j);
+            target = converter(source, F_IDX8, 8, 7);
+            copy(target, F_IDX8, j < 15 ? 0x00f0 : 0x00f1);
+            copy(target, F_IDX8, (j < 15 ? 0x0100 : 0x0200) | j % 15 << 4);
+            copy(target, F_IDX8, j < 15 ? 0x02f0 : 0x03f0);
+            RELEASE(target);
+        }
+        RELEASE(source);
+    }
     ExitProcess(42);
 }

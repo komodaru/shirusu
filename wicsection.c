@@ -20,6 +20,7 @@ typedef HRESULT(WINAPI *WIDE)(UINT, UINT, const GUID *, HANDLE, UINT, UINT, DWOR
 
 static PLAIN plain;
 static WIDE wide;
+static void *wic;
 
 /* 作った物の大きさ・行の幅・始めの画素。 */
 static void told(void *made) {
@@ -68,7 +69,9 @@ static void sizes(HANDLE section) {
     static const DWORD cases[][4] = {{4, 2, 16, 0}, {4, 2, 0, 0}, {4, 2, 12, 0}, {4, 2, 15, 0}, {4, 2, 17, 0}, {4, 2, 18, 0}, {4, 2, 20, 0}, {4, 2, 32, 0},
         {4, 2, 16, 1}, {4, 2, 16, 2}, {4, 2, 16, 4}, {4, 2, 16, 0xfffc}, {4, 2, 16, 0x10000}, {4, 2, 16, 0x10004}, {4, 2, 16, 0x1ffe0}, {4, 2, 16, 0x1ffe4}, {4, 2, 16, 0x1fff0}, {4, 2, 32, 0x1ffd0},
         {4, 2, 16, 0x20000}, {4, 2, 16, 0x30000}, {4, 2, 16, 0xfffffff0u}, {0, 2, 16, 0}, {4, 0, 16, 0}, {0, 0, 0, 0}, {4, 0x2000, 16, 0}, {4, 0x2001, 16, 0},
-        {4, 0x80000000u, 16, 0}, {0x80000000u, 2, 16, 0}, {4, 0x10000000, 16, 0}, {4, 0x0fffffff, 16, 0}, {4, 0x20000000, 16, 0}, {1, 1, 4, 0x1fffc}, {4, 2, 0x80000000u, 0}, {4, 1, 0x80000000u, 0}, {4, 1, 0x20000, 0}, {4, 1, 0x20004, 0}};
+        {4, 0x80000000u, 16, 0}, {0x80000000u, 2, 16, 0}, {4, 0x10000000, 16, 0}, {4, 0x0fffffff, 16, 0}, {4, 0x20000000, 16, 0}, {1, 1, 4, 0x1fffc}, {4, 2, 0x80000000u, 0}, {4, 1, 0x80000000u, 0}, {4, 1, 0x20000, 0}, {4, 1, 0x20004, 0},
+        {4, 2, 0, 4}, {4, 2, 0, 0x10000}, {4, 2, 0, 0x10004}, {4, 2, 0, 0x20000}, {4, 2, 0, 0x20004}, {4, 2, 0, 0x30000}, {4, 1, 0xffffff00u, 0xffff}, {4, 1, 0xffff0000u, 0xffff}, {4, 1, 0xffff0001u, 0xffff},
+        {4, 1, 0xffff0002u, 0xffff}, {4, 1, 0xffffffffu, 1}, {4, 1, 0xffffffffu, 0}, {4, 1, 0x80000000u, 0x30000}};
     DWORD i;
     for (i = 0; i < sizeof cases / sizeof *cases; i++) {
         tried(section, cases[i][0], cases[i][1], &formats[F_BGRA].guid, cases[i][2], cases[i][3]);
@@ -121,9 +124,43 @@ static void nulls(HANDLE section) {
     line("  out", placed(made));
 }
 
+/* 断る訳が二つあるときの答えと、大きすぎる見え方の境。 */
+static void orders(HANDLE section) {
+    static const GUID nothing = {0, 0, 0, {0}};
+    void *made = FILL;
+    DWORD low = 0x20000, high = 0x80000000u;
+    put("orders\r\n");
+    SetLastError(MARK);
+    show("  size and format", plain(0, 2, &nothing, section, 16, 0, &made));
+    show("  overflow and format", plain(4, 2, &nothing, section, 0x80000000u, 0, &made));
+    show("  span and format", plain(4, 2, &nothing, section, 16, 0x30000, &made));
+    show("  format again", plain(4, 2, &nothing, section, 16, 0, &made));
+    show("  section and format", plain(4, 2, &nothing, NULL, 16, 0, &made));
+    show("  invalid and format", plain(4, 2, &nothing, INVALID_HANDLE_VALUE, 16, 0, &made));
+    show("  overflow and section", plain(4, 2, &formats[F_BGRA].guid, NULL, 0x80000000u, 0, &made));
+    show("  size and section", plain(0, 2, &formats[F_BGRA].guid, NULL, 16, 0, &made));
+    show("  huge and section", plain(4, 1, &formats[F_BGRA].guid, NULL, 0x80000000u, 0, &made));
+    show("  access and size", wide(0, 2, &formats[F_BGRA].guid, section, 16, 0, 2, &made));
+    show("  access and section", wide(4, 2, &formats[F_BGRA].guid, NULL, 16, 0, 2, &made));
+    show("  access and overflow", wide(4, 2, &formats[F_BGRA].guid, section, 0x80000000u, 0, 2, &made));
+    show("  access and format", wide(4, 2, &nothing, section, 16, 0, 2, &made));
+    line("  out", placed(made));
+    while (high - low > 1) {
+        DWORD middle = low + (high - low) / 2;
+        plain(4, 1, &formats[F_BGRA].guid, section, middle, 0, &made);
+        if (GetLastError() == 87) {
+            high = middle;
+        } else {
+            low = middle;
+        }
+    }
+    line("  too large", high);
+    SetLastError(MARK);
+}
+
 /* 書いた画素が見え方に出るか。 */
 static void shared(HANDLE section, unsigned char *view) {
-    void *made = NULL, *lock = NULL;
+    void *made = NULL, *lock = NULL, *palette = NULL;
     WICRECT all = {0, 0, 4, 2};
     DWORD size = 0;
     unsigned char *at = NULL, room[32];
@@ -143,6 +180,12 @@ static void shared(HANDLE section, unsigned char *view) {
         line("  written", view[0x21]);
         RELEASE(lock);
     }
+    SetLastError(MARK);
+    show("  resolution", CALL4(made, SET_RESOLUTION, 0, 0x40590000u, 0, 0x40590000u) );
+    CALL1(wic, NEW_PALETTE, &palette);
+    CALL2(palette, PALETTE_PREDEFINED, 3, 0);
+    show("  palette", CALL1(made, SET_PALETTE, palette));
+    RELEASE(palette);
     SetLastError(MARK);
     line("  closed", (DWORD)CloseHandle(section));
     view[0x22] = 0x77;
@@ -194,7 +237,7 @@ void entry(void) {
     unsigned char *view;
     DWORD i;
     out = GetStdHandle(STD_OUTPUT_HANDLE);
-    CoInitialize(NULL);
+    wic = factory();
     module = LoadLibraryA("windowscodecs.dll");
     plain = (PLAIN)GetProcAddress(module, "WICCreateBitmapFromSection");
     wide = (WIDE)GetProcAddress(module, "WICCreateBitmapFromSectionEx");
@@ -209,8 +252,10 @@ void entry(void) {
     nulls(section);
     sizes(section);
     kinds(section);
+    orders(section);
     rights();
     shared(section, view);
     UnmapViewOfFile(view);
+    RELEASE(wic);
     ExitProcess(42);
 }

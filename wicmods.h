@@ -1,11 +1,14 @@
 /*
  * WIC の工場を作って絵を扱った後に読み込まれている DLL を測るゲストの本体 (guest/wicmods.c・guest/wicdeeds.c。測り方は guest/madeset.h)。
  *
- * 読み込む側は、工場を作る関数 made_factory と、放した後の片付け finish、工場だけの行の名前 FACTORIES とその数 FIRST_ACT、終わりの行 ENDING を決めて
+ * 読み込む側は、工場を作る関数 made_factory と、放した後の片付け finish、工場だけの行の名前 FACTORIES とその数 FIRST_ACT、放した後も書くか RELEASES、終わりの行 ENDING を決めて
  * から読み込む。工場だけの行の後は、その工場で guest/wicfiles.h の絵などを扱い、作った物を全て放す。
  * - cmyk は CMYK への変換、cmyk-asked・cmyk-back・cmyk-same は CMYK への変換・CMYK からの変換・CMYK 同士の変換ができるかを尋ねるだけ (CanConvert)、scaler は大きさの変換、filename は名前からの読み込み。
  * - gif-decoder・gif-frame・gif-pixels は GIF をデコーダー・絵・画素まで読む。
  * - slash は GIF のファイルの覚え書きに "/" で始まらない名前を尋ね、block は PNG の覚え書きの塊、xmp は XMP の塊を尋ねる。
+ * - lazy は IWICBitmap を必要なときに置く形で作り (copied は写し、locked は Lock まで)、eager はすぐに置く形で作る。memory は画素を渡して作る。
+ * - half から kept-eager は、JPEG の絵を、半分 (half) か他の (scaled) 大きさ、切り抜き、90 度の回転、索引の形式への変換で写す。sampled は絵からパレットを
+ *   選び、kept は絵から IWICBitmap を必要なときに読む形で作り (copied は写しまで)、kept-eager はすぐに読む形で作る。
  * - 他は、絵を一つ、覚え書きの読み手とパレットと形式の変換を含めて読む。
  */
 #include "wicmeta.h"
@@ -16,9 +19,12 @@ IMPORT BOOL WINAPI DeleteFileA(LPCSTR name);
 
 #define COUNT_OF(list) (sizeof(list) / sizeof(list)[0])
 
-enum { CMYK = FIRST_ACT, CMYK_ASKED, CMYK_BACK, CMYK_SAME, SCALED, NAMED, GIF_DECODER, GIF_FRAME, GIF_PIXELS, SLASH, BLOCK, XMP, PICTURES };
-static const char *const LABELS[] = {FACTORIES, "cmyk", "cmyk-asked", "cmyk-back", "cmyk-same", "scaler", "filename", "gif-decoder", "gif-frame", "gif-pixels", "slash", "block", "xmp", "bmp", "bmp8", "gif", "png", "png-plain", "jpeg", "jpeg-gray"};
-#define RELEASES(which) 1
+/* ビットマップと、読んだ絵への動作。 */
+enum { LAZY, LAZY_COPIED, LAZY_LOCKED, EAGER, FROM_MEMORY, FROM_MEMORY_COPIED, BITMAP_ACTS };
+enum { SCALED_HALF, SCALED_OTHER, CLIPPED, TURNED, INDEXED, SAMPLED, KEPT_LAZY, KEPT_LAZY_COPIED, KEPT_EAGER, FRAME_ACTS };
+enum { CMYK = FIRST_ACT, CMYK_ASKED, CMYK_BACK, CMYK_SAME, SCALED, NAMED, GIF_DECODER, GIF_FRAME, GIF_PIXELS, SLASH, BLOCK, XMP, ON_BITMAPS, ON_FRAMES = ON_BITMAPS + BITMAP_ACTS, PICTURES = ON_FRAMES + FRAME_ACTS };
+static const char *const LABELS[] = {FACTORIES, "cmyk", "cmyk-asked", "cmyk-back", "cmyk-same", "scaler", "filename", "gif-decoder", "gif-frame", "gif-pixels", "slash", "block", "xmp", "lazy", "lazy-copied", "lazy-locked", "eager", "memory", "memory-copied", "half", "scaled", "clipped", "turned", "indexed", "sampled", "kept", "kept-copied", "kept-eager", "bmp", "bmp8", "gif", "png", "png-plain", "jpeg", "jpeg-gray"};
+#define MASKED 31u
 
 static const char *const NAMES[] = {
     "advapi32.dll", "avrt.dll", "bcrypt.dll", "bcryptprimitives.dll", "cfgmgr32.dll", "clbcatq.dll", "coloradapterclient.dll",
@@ -136,6 +142,77 @@ static HRESULT noted(DWORD number, int inner, const char *name) {
     return hr;
 }
 
+/* ビットマップへの動作 `act`。 */
+static HRESULT on_bitmap(DWORD act) {
+    void *bitmap = NULL, *lock = NULL;
+    HRESULT hr;
+    if (act == FROM_MEMORY || act == FROM_MEMORY_COPIED) {
+        hr = CALL7(wic, NEW_BITMAP_MEMORY, 9, 7, &formats[F_BGRA].guid, 9 * 4, sizeof pixels, pixels, &bitmap);
+    } else {
+        hr = CALL5(wic, NEW_BITMAP, 9, 7, &formats[F_BGRA].guid, act == EAGER ? 2 : 1, &bitmap);
+    }
+    if (act == LAZY_COPIED || act == FROM_MEMORY_COPIED) {
+        hr = CALL4(bitmap, COPY_PIXELS, NULL, 9 * 4, sizeof pixels, pixels);
+    }
+    if (act == LAZY_LOCKED) {
+        hr = CALL3(bitmap, LOCK, NULL, 1, &lock);
+        RELEASE(lock);
+    }
+    RELEASE(bitmap);
+    return hr;
+}
+
+/* JPEG の絵への動作 `act`。 */
+static HRESULT on_frame(DWORD act) {
+    void *stream = NULL, *decoder = NULL, *frame = NULL, *made = NULL;
+    WICRECT rect = {1, 1, 4, 3};
+    HRESULT hr = -1;
+    DWORD i, at = 0;
+    for (i = 0; i < 5; i++) {
+        at += files[i].size;
+    }
+    CALL1(wic, NEW_STREAM, &stream);
+    CALL2(stream, STREAM_FROM_MEMORY, small + at, files[5].size);
+    CALL4(wic, DECODER_STREAM, stream, NULL, 0, &decoder);
+    CALL2(decoder, DECODER_FRAME, 0, &frame);
+    switch (act) {
+    case SCALED_HALF:
+    case SCALED_OTHER:
+        CALL1(wic, NEW_SCALER, &made);
+        hr = CALL4(made, INITIALIZE, frame, act == SCALED_HALF ? 5 : 7, 4, 3);
+        break;
+    case CLIPPED:
+        CALL1(wic, NEW_CLIPPER, &made);
+        hr = CALL2(made, INITIALIZE, frame, &rect);
+        break;
+    case TURNED:
+        CALL1(wic, NEW_FLIP, &made);
+        hr = CALL2(made, INITIALIZE, frame, 1);
+        break;
+    case INDEXED:
+        CALL1(wic, NEW_CONVERTER, &made);
+        hr = CALL7(made, INITIALIZE, frame, &formats[F_IDX8].guid, 0, NULL, 0, 0, 12);
+        break;
+    case SAMPLED:
+        CALL1(wic, NEW_PALETTE, &made);
+        hr = CALL3(made, PALETTE_BITMAP, frame, 4, 0);
+        break;
+    default:
+        hr = CALL3(wic, NEW_BITMAP_SOURCE, frame, act == KEPT_EAGER ? 2 : 1, &made);
+        break;
+    }
+    if (hr == 0 && act != SAMPLED && act != KEPT_LAZY && act != KEPT_EAGER) {
+        hr = CALL4(made, COPY_PIXELS, NULL, 9 * 4, sizeof pixels, pixels);
+    }
+    if (made != NULL) {
+        RELEASE(made);
+    }
+    RELEASE(frame);
+    RELEASE(decoder);
+    RELEASE(stream);
+    return hr;
+}
+
 static HRESULT make(DWORD which, void **object) {
     void *bitmap = NULL, *converter = NULL;
     HRESULT hr = made_factory(which, object);
@@ -167,7 +244,13 @@ static HRESULT make(DWORD which, void **object) {
     case XMP:
         return noted(3, 1, "/iTXt/xmp");
     default:
-        return which < PICTURES ? picture(2, (int)(which - GIF_DECODER)) : picture(which - PICTURES, WHOLE);
+        if (which < SLASH) {
+            return picture(2, (int)(which - GIF_DECODER));
+        }
+        if (which < ON_FRAMES) {
+            return on_bitmap(which - ON_BITMAPS);
+        }
+        return which < PICTURES ? on_frame(which - ON_FRAMES) : picture(which - PICTURES, WHOLE);
     }
 }
 

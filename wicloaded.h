@@ -14,7 +14,7 @@ static void loaded(void) {
 }
 
 /* ファイル `number` を開き、絵の覚え書きの読み手を作って閉じる。 */
-static void opened(DWORD number) {
+static inline void opened(DWORD number) {
     DWORD i, at = 0;
     void *decoder, *frame = NULL, *reader = NULL;
     for (i = 0; i < number; i++) {
@@ -32,7 +32,7 @@ static void opened(DWORD number) {
     SetLastError(MARK);
 }
 
-static void ink(void) {
+static inline void ink(void) {
     void *bitmap = NULL, *converter = NULL;
     CALL5(wic, NEW_BITMAP, 9, 7, &formats[F_BGR24].guid, 1, &bitmap);
     CALL1(wic, NEW_CONVERTER, &converter);
@@ -44,7 +44,7 @@ static void ink(void) {
 }
 
 /* PNG の絵の覚え書きに、名前 `name` を二度尋ねる。 */
-static void noted(const char *name) {
+static inline void noted(const char *name) {
     void *stream = NULL, *decoder = NULL, *frame = NULL, *reader = NULL;
     WCHAR text[32];
     int i;
@@ -67,5 +67,17 @@ static void noted(const char *name) {
     RELEASE(frame);
     RELEASE(decoder);
     RELEASE(stream);
+    SetLastError(MARK);
+}
+
+/* 形式 `from` から `to` へ変換できるかを尋ねる。 */
+static inline void can(const char *name, DWORD from, DWORD to) {
+    void *converter = NULL;
+    BOOL answer = 2;
+    CALL1(wic, NEW_CONVERTER, &converter);
+    SetLastError(MARK);
+    show(name, CALL3(converter, CAN_CONVERT, &formats[from].guid, &formats[to].guid, &answer));
+    line("  can", (DWORD)answer);
+    RELEASE(converter);
     SetLastError(MARK);
 }

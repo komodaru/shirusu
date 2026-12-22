@@ -158,10 +158,17 @@ static void creation(void) {
     if (placed(in) == 1) {
         read(in, 13);
         write(in, 4);
-        line("  same block", block(in, 0, 12) == memory);
+        got = block(in, 0, 16);
+        line("  same block", got == memory);
+        memory = got;
+        write(in, 3000);
+        got = block(in, 0, 16);
         line("release", RELEASE(in));
+        memory = got;
     }
+    line("  size", GlobalSize(memory));
     GlobalFree(memory);
+    got = FILL;
     in = over((void *)0x1234, 1);
     if (placed(in) == 1) {
         read(in, 4);

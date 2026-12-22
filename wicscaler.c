@@ -58,6 +58,23 @@ static void palette_of(const char *name, void *source, void *palette) {
     }
 }
 
+/* 大きさ・形式と、2x2 までの画素。 */
+static void brief(void *scaler) {
+    DWORD w = FILLED, h = FILLED;
+    unsigned char pixels[16];
+    GUID format;
+    fill(pixels, 0xcc, sizeof pixels);
+    show("  size", CALL2(scaler, GET_SIZE, &w, &h));
+    line("  w", w);
+    line("  h", h);
+    show("  format", CALL1(scaler, GET_FORMAT, &format));
+    put("  is=");
+    put_format(&format);
+    put("\r\n");
+    show("  copy", CALL4(scaler, COPY_PIXELS, NULL, 8, 16, pixels));
+    bytes("  pixels", pixels, sizeof pixels);
+}
+
 /* 新しい物を一度断らせ、源の参照の数と、もう一度の初期化の答えを見る。 */
 static void refused(const char *name, void *given, DWORD w, DWORD h, DWORD mode, void *source) {
     void *scaler = made(NEW_SCALER);
@@ -65,14 +82,15 @@ static void refused(const char *name, void *given, DWORD w, DWORD h, DWORD mode,
     put("\r\n");
     show("  init", CALL4(scaler, INITIALIZE, given, w, h, mode));
     line("  source", references(source));
-    describe("  after", scaler);
-    copy("  copy", scaler, NULL, 16, 64);
+    brief(scaler);
     show("  again", CALL4(scaler, INITIALIZE, source, 2, 2, 0));
     line("  source", references(source));
-    describe("  after", scaler);
-    copy("  copy", scaler, NULL, 16, 64);
+    brief(scaler);
     show("  third", CALL4(scaler, INITIALIZE, source, 1, 1, 0));
     show("  null", CALL4(scaler, INITIALIZE, NULL, 0, 0, 9));
+    show("  zero", CALL4(scaler, INITIALIZE, source, 0, 1, 0));
+    show("  mode", CALL4(scaler, INITIALIZE, source, 1, 1, 5));
+    show("  large", CALL4(scaler, INITIALIZE, source, 65536, 65536, 0));
     RELEASE(scaler);
     line("  released", references(source));
     SetLastError(MARK);
@@ -106,9 +124,9 @@ static void table(void *source, DWORD row, unsigned char *pixels) {
 void entry(void) {
     static unsigned char data[512], pixels[1024];
     static const DWORD sizes[][2] = {
-        {1, 0x7fffffffu},  {1, 0x80000000u},  {0x7fffffffu, 1},  {0x80000000u, 1},  {0xffffffffu, 1},  {1, 0xffffffffu},
-        {0x08000000u, 1},  {0x07ffffffu, 1},  {0x20000000u, 1},  {0x1fffffffu, 1},  {0x3fffffffu, 1},  {1, 0x3fffffffu},
-        {1, 0x40000000u},  {65536, 65536},    {65535, 65535},    {65536, 16384},    {65536, 16383},    {0, 0xffffffffu},
+        {1, 0x7fffffffu}, {1, 0x80000000u}, {0x80000000u, 1}, {0xffffffffu, 1}, {1, 0xffffffffu}, {1, 0x40000000u},
+        {65536, 65536},   {65535, 65535},   {65536, 32768},   {65536, 32767},   {65536, 16384},   {65536, 16383},
+        {65536, 8192},    {65536, 8191},    {0, 0xffffffffu},
         {0xffffffffu, 0}, {0x80000000u, 0}, {0xffffffffu, 0xffffffffu},
     };
     static const int size_formats[] = {F_BW, F_GRAY8, F_BGR24, F_BGRA, 16};
@@ -135,8 +153,20 @@ void entry(void) {
     refused("width", source, 0, 2, 0, source);
     refused("height", source, 2, 0, 0, source);
     refused("mode", source, 2, 2, 5, source);
+    for (i = 0; i < 64; i++) {
+        DWORD mode = i < 32 ? i : 1u << (i - 32);
+        scaler = made(NEW_SCALER);
+        put("mode ");
+        put_hex(i < 63 ? mode : 0xffffffffu);
+        put(" ");
+        code(CALL4(scaler, INITIALIZE, source, 2, 2, i < 63 ? mode : 0xffffffffu));
+        put("\r\n");
+        fill(pixels, 0xcc, 16);
+        CALL4(scaler, COPY_PIXELS, NULL, 8, 16, pixels);
+        bytes("  pixels", pixels, 16);
+        RELEASE(scaler);
+    }
     refused("mode.high", source, 2, 2, 0x7fffffff, source);
-    refused("mode.negative", source, 2, 2, 0xffffffffu, source);
     refused("zero.mode", source, 0, 2, 5, source);
     refused("large", source, 65536, 65536, 0, source);
     refused("large.fant", source, 65536, 65536, 3, source);
@@ -252,6 +282,46 @@ void entry(void) {
         copy("  copy", scaler, NULL, 28, 1024);
         RELEASE(held);
         RELEASE(scaler);
+        SetLastError(MARK);
+    }
+
+    /* 源の種類ごとの参照の数。計算する形式へ変える源と、そのままの源。 */
+    for (i = 0; i < 12; i++) {
+        static const int to[] = {F_BGRA, F_BGR565};
+        void *bits = memory(5, 4, to[i % 2], data, 20);
+        void *under;
+        rect.x = rect.y = 0;
+        rect.w = rect.h = 2;
+        if (i < 4) {
+            under = made(NEW_CONVERTER);
+            CALL7(under, INITIALIZE, bits, &formats[to[i / 2]].guid, 0, NULL, 0, 0, 0);
+        } else if (i < 6) {
+            under = made(NEW_CLIPPER);
+            CALL2(under, INITIALIZE, bits, &rect);
+        } else if (i < 8) {
+            under = made(NEW_FLIP);
+            CALL2(under, INITIALIZE, bits, 0);
+        } else if (i < 10) {
+            under = made(NEW_FLIP);
+            CALL2(under, INITIALIZE, bits, 1);
+        } else {
+            under = NULL;
+            CALL3(wic, NEW_BITMAP_SOURCE, bits, 0, &under);
+        }
+        put("held ");
+        put_hex(i);
+        put("\r\n");
+        line("  before", references(under));
+        for (j = 0; j < 2; j++) {
+            scaler = made(NEW_SCALER);
+            show("  init", CALL4(scaler, INITIALIZE, under, 3, 3, j * 4));
+            line("  under", references(under));
+            line("  bits", references(bits));
+            RELEASE(scaler);
+            line("  released", references(under));
+        }
+        RELEASE(under);
+        line("  bits", RELEASE(bits));
         SetLastError(MARK);
     }
 

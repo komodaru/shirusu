@@ -26,7 +26,7 @@ void entry(void) {
     opened(3);
     opened(2);
     noted("/iTXt/xmp");
-    noted("/");
+    noted("none");
     ink();
     loaded();
     put("wiccan: end\r\n");

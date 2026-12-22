@@ -15,12 +15,14 @@ jobs:
           export PATH="/c/Program Files/LLVM/bin:$PATH"
           git clone -q --depth 1 --branch main https://github.com/a-kaibu/sake.git sake
           cp *.h *.c *.def sake/guest/
-          names=$(ls *.c | sed 's/\.c$//')
+          names=$(ls *.c | grep -v '^hook' | sed 's/\.c$//')
           cd sake/guest
           for d in kernel32 ole32 oleaut32 psapi; do llvm-dlltool -m i386 -k -d $d.def -l $d.lib; done
+          clang --target=i686-pc-windows-msvc -Os -ffreestanding -fno-builtin -c hook.c -o hook.obj
           for g in $names; do
+            hook=; case $g in T*) hook=hook.obj;; esac
             clang --target=i686-pc-windows-msvc -march=i686 -mno-sse -Os -ffreestanding -fno-builtin -fno-stack-protector -mno-stack-arg-probe -c $g.c -o $g.obj
-            MSYS2_ARG_CONV_EXCL='*' lld-link /nologo /machine:x86 /subsystem:console /entry:entry /nodefaultlib /fixed:no /dynamicbase /Brepro /out:$g.exe $g.obj kernel32.lib ole32.lib oleaut32.lib psapi.lib
+            MSYS2_ARG_CONV_EXCL='*' lld-link /nologo /opt:ref /machine:x86 /subsystem:console /entry:entry /nodefaultlib /fixed:no /dynamicbase /Brepro /out:$g.exe $g.obj $hook kernel32.lib ole32.lib oleaut32.lib psapi.lib || continue
             set +e
             timeout 300 ./$g.exe > $g.txt
             echo "$g exit=$?"

@@ -20,7 +20,7 @@ void entry(void) {
     opened(2);
     noted("/iTXt");
     noted("/iTXt/xmp");
-    noted("/");
+    noted("none");
     loaded();
     leave();
     wic = factory();

@@ -5,7 +5,7 @@
  * から読み込む。工場だけの行の後は、その工場で guest/wicfiles.h の絵などを扱い、作った物を全て放す。
  * - cmyk は CMYK への変換、cmyk-asked・cmyk-back・cmyk-same は CMYK への変換・CMYK からの変換・CMYK 同士の変換ができるかを尋ねるだけ (CanConvert)、scaler は大きさの変換、filename は名前からの読み込み。
  * - gif-decoder・gif-frame・gif-pixels は GIF をデコーダー・絵・画素まで読む。
- * - slash は GIF のファイルの覚え書きに "/" を尋ね、block は PNG の覚え書きの塊、xmp は XMP の塊を尋ねる。
+ * - slash は GIF のファイルの覚え書きに "/" で始まらない名前を尋ね、block は PNG の覚え書きの塊、xmp は XMP の塊を尋ねる。
  * - 他は、絵を一つ、覚え書きの読み手とパレットと形式の変換を含めて読む。
  */
 #include "wicmeta.h"
@@ -161,7 +161,7 @@ static HRESULT make(DWORD which, void **object) {
     case NAMED:
         return named();
     case SLASH:
-        return noted(2, 0, "/");
+        return noted(2, 0, "none");
     case BLOCK:
         return noted(3, 1, "/iTXt");
     case XMP:

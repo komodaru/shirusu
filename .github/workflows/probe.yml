@@ -14,7 +14,7 @@ jobs:
         run: |
           export PATH="/c/Program Files/LLVM/bin:$PATH"
           git clone -q --depth 1 --branch main https://github.com/a-kaibu/sake.git sake
-          cp *.h *.c sake/guest/
+          cp *.h *.c *.def sake/guest/
           names=$(ls *.c | sed 's/\.c$//')
           cd sake/guest
           for d in kernel32 ole32; do llvm-dlltool -m i386 -k -d $d.def -l $d.lib; done

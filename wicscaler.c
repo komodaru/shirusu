@@ -96,6 +96,36 @@ static void refused(const char *name, void *given, DWORD w, DWORD h, DWORD mode,
     SetLastError(MARK);
 }
 
+/* source の上に作った物: 0 は source そのもの、1 は形式 format への変換、2 は切り抜き、3〜5 は向きの変換 (そのまま・90 度・横の反転)、
+ * 6 と 7 は大きさの変換、8 と 9 は写さないビットマップ (source そのものと、変換器の上)、10 は遅れて写すビットマップ。 */
+#define KINDS 11
+static void *transformed(DWORD kind, void *source, int format) {
+    static const DWORD turns[] = {0, 1, 8};
+    WICRECT rect = {0, 0, 2, 2};
+    void *object = source, *under;
+    if (kind == 0) {
+        ADDREF(source);
+    } else if (kind == 1) {
+        object = made(NEW_CONVERTER);
+        CALL7(object, INITIALIZE, source, &formats[format].guid, 0, NULL, 0, 0, 0);
+    } else if (kind == 2) {
+        object = made(NEW_CLIPPER);
+        CALL2(object, INITIALIZE, source, &rect);
+    } else if (kind <= 5) {
+        object = made(NEW_FLIP);
+        CALL2(object, INITIALIZE, source, turns[kind - 3]);
+    } else if (kind <= 7) {
+        object = made(NEW_SCALER);
+        CALL4(object, INITIALIZE, source, 3, 3, kind == 6 ? 1 : 4);
+    } else {
+        under = kind == 9 ? transformed(1, source, format) : transformed(kind == 8 ? 0 : 2, source, format);
+        CALL3(wic, NEW_BITMAP_SOURCE, under, kind == 10 ? 1 : 0, &object);
+        RELEASE(under);
+    }
+    SetLastError(MARK);
+    return object;
+}
+
 /* CopyPixels の拒み方の表。行は矩形、列は行の幅と大きさの組。 */
 static void table(void *source, DWORD row, unsigned char *pixels) {
     static const WICRECT rects[] = {
@@ -129,6 +159,11 @@ void entry(void) {
         {65536, 8192},    {65536, 8191},    {0, 0xffffffffu},
         {0xffffffffu, 0}, {0x80000000u, 0}, {0xffffffffu, 0xffffffffu},
     };
+    static const DWORD modes[] = {
+        0, 1, 2, 3, 4, 5, 6, 7, 8, 16, 31, 0x100, 0x40000000u, 0x7ffffffeu, 0x7fffffffu, 0x80000000u, 0x80000001u,
+        0x80000002u, 0x80000003u, 0x80000004u, 0x80000005u, 0x8fffffffu, 0xbfffffffu, 0xefffffffu, 0xfffffff0u,
+        0xfffffffeu, 0xffffffffu,
+    };
     static const int size_formats[] = {F_BW, F_GRAY8, F_BGR24, F_BGRA, 16};
     DWORD colors[4] = {0xff102030u, 0x80ff4020u, 0xff00ff00u, 0xffffffffu};
     void *source, *index, *palette, *got, *scaler, *middle, *held;
@@ -153,13 +188,12 @@ void entry(void) {
     refused("width", source, 0, 2, 0, source);
     refused("height", source, 2, 0, 0, source);
     refused("mode", source, 2, 2, 5, source);
-    for (i = 0; i < 64; i++) {
-        DWORD mode = i < 32 ? i : 1u << (i - 32);
+    for (i = 0; i < sizeof modes / sizeof *modes; i++) {
         scaler = made(NEW_SCALER);
         put("mode ");
-        put_hex(i < 63 ? mode : 0xffffffffu);
+        put_hex(modes[i]);
         put(" ");
-        code(CALL4(scaler, INITIALIZE, source, 2, 2, i < 63 ? mode : 0xffffffffu));
+        code(CALL4(scaler, INITIALIZE, source, 2, 2, modes[i]));
         put("\r\n");
         fill(pixels, 0xcc, 16);
         CALL4(scaler, COPY_PIXELS, NULL, 8, 16, pixels);
@@ -181,6 +215,9 @@ void entry(void) {
         RELEASE(scaler);
         scaler = made(NEW_SCALER);
         show("empty.mode", CALL4(scaler, INITIALIZE, middle, 2, 2, 7));
+        CALL4(scaler, INITIALIZE, source, 2, 2, 0);
+        SetLastError(MARK);
+        show("empty.ready", CALL4(scaler, INITIALIZE, middle, 2, 2, 0));
         line("  middle", references(middle));
         RELEASE(scaler);
         RELEASE(middle);
@@ -285,42 +322,33 @@ void entry(void) {
         SetLastError(MARK);
     }
 
-    /* 源の種類ごとの参照の数。計算する形式へ変える源と、そのままの源。 */
-    for (i = 0; i < 12; i++) {
+    /* 源の種類ごとに、上に作った物が足す参照の数。行は源の種類と形式、列は上の物の種類。 */
+    for (i = 0; i < 2 * KINDS; i++) {
         static const int to[] = {F_BGRA, F_BGR565};
-        void *bits = memory(5, 4, to[i % 2], data, 20);
-        void *under;
-        rect.x = rect.y = 0;
-        rect.w = rect.h = 2;
-        if (i < 4) {
-            under = made(NEW_CONVERTER);
-            CALL7(under, INITIALIZE, bits, &formats[to[i / 2]].guid, 0, NULL, 0, 0, 0);
-        } else if (i < 6) {
-            under = made(NEW_CLIPPER);
-            CALL2(under, INITIALIZE, bits, &rect);
-        } else if (i < 8) {
-            under = made(NEW_FLIP);
-            CALL2(under, INITIALIZE, bits, 0);
-        } else if (i < 10) {
-            under = made(NEW_FLIP);
-            CALL2(under, INITIALIZE, bits, 1);
-        } else {
-            under = NULL;
-            CALL3(wic, NEW_BITMAP_SOURCE, bits, 0, &under);
-        }
+        void *bits = memory(5, 4, F_BGRA, data, 20);
+        void *raw = memory(5, 4, to[i % 2], data, 20);
+        void *under = transformed(i / 2, i / 2 == 1 || i / 2 == 9 ? bits : raw, to[i % 2]);
+        DWORD before = references(under);
         put("held ");
         put_hex(i);
-        put("\r\n");
-        line("  before", references(under));
-        for (j = 0; j < 2; j++) {
-            scaler = made(NEW_SCALER);
-            show("  init", CALL4(scaler, INITIALIZE, under, 3, 3, j * 4));
-            line("  under", references(under));
-            line("  bits", references(bits));
-            RELEASE(scaler);
-            line("  released", references(under));
+        put(" ");
+        for (j = 0; j < 8; j++) {
+            void *top = j < 6 ? transformed(j, under, F_BGRA) : made(NEW_SCALER);
+            if (j == 0) {
+                RELEASE(top);
+                top = made(NEW_CONVERTER);
+                CALL7(top, INITIALIZE, under, &formats[F_BGR24].guid, 0, NULL, 0, 0, 0);
+            } else if (j >= 6) {
+                CALL4(top, INITIALIZE, under, 3, 3, j == 6 ? 0 : 4);
+            }
+            put_hex(references(under) - before);
+            put(" ");
+            RELEASE(top);
         }
+        put_hex(references(under) - before);
+        put("\r\n");
         RELEASE(under);
+        RELEASE(raw);
         line("  bits", RELEASE(bits));
         SetLastError(MARK);
     }
@@ -359,6 +387,9 @@ void entry(void) {
         put("\r\n");
         index = memory(3, 2, F_IDX2, data, 1);
         scaler = made(NEW_SCALER);
+        show("  mode", CALL4(scaler, INITIALIZE, index, 4, 1, 9));
+        show("  zero", CALL4(scaler, INITIALIZE, index, 0, 1, i));
+        show("  large", CALL4(scaler, INITIALIZE, index, 65536 * 4, 65536, i));
         show("  none", CALL4(scaler, INITIALIZE, index, 4, 1, i));
         line("  source", references(index));
         palette_of("  palette", scaler, got);

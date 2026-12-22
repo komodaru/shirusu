@@ -7,7 +7,7 @@
  * - gif-decoder・gif-frame・gif-pixels は GIF をデコーダー・絵・画素まで読む。
  * - slash は GIF のファイルの覚え書きに "/" で始まらない名前を尋ね、block は PNG の覚え書きの塊、xmp は XMP の塊を尋ねる。
  * - lazy は IWICBitmap を必要なときに置く形で作り (copied は写し、locked は Lock まで)、eager はすぐに置く形で作る。memory は画素を渡して作る。
- * - half から kept-eager は、JPEG の絵を、半分 (half) か他の (scaled) 大きさ、切り抜き、90 度の回転、索引の形式への変換で写す。sampled は絵からパレットを
+ * - half から kept-eager は、JPEG の絵を、半分 (half) か他の (scaled) 大きさ、切り抜き、90 度の回転、索引の形式 (indexed) か CMYK (inked) への変換で写す。sampled は絵からパレットを
  *   選び、kept は絵から IWICBitmap を必要なときに読む形で作り (copied は写しまで)、kept-eager はすぐに読む形で作る。
  * - 他は、絵を一つ、覚え書きの読み手とパレットと形式の変換を含めて読む。
  */
@@ -21,9 +21,9 @@ IMPORT BOOL WINAPI DeleteFileA(LPCSTR name);
 
 /* ビットマップと、読んだ絵への動作。 */
 enum { LAZY, LAZY_COPIED, LAZY_LOCKED, EAGER, FROM_MEMORY, FROM_MEMORY_COPIED, BITMAP_ACTS };
-enum { SCALED_HALF, SCALED_OTHER, CLIPPED, TURNED, INDEXED, SAMPLED, KEPT_LAZY, KEPT_LAZY_COPIED, KEPT_EAGER, FRAME_ACTS };
+enum { SCALED_HALF, SCALED_OTHER, CLIPPED, TURNED, INDEXED, INKED, SAMPLED, KEPT_LAZY, KEPT_LAZY_COPIED, KEPT_EAGER, FRAME_ACTS };
 enum { CMYK = FIRST_ACT, CMYK_ASKED, CMYK_BACK, CMYK_SAME, SCALED, NAMED, GIF_DECODER, GIF_FRAME, GIF_PIXELS, SLASH, BLOCK, XMP, ON_BITMAPS, ON_FRAMES = ON_BITMAPS + BITMAP_ACTS, PICTURES = ON_FRAMES + FRAME_ACTS };
-static const char *const LABELS[] = {FACTORIES, "cmyk", "cmyk-asked", "cmyk-back", "cmyk-same", "scaler", "filename", "gif-decoder", "gif-frame", "gif-pixels", "slash", "block", "xmp", "lazy", "lazy-copied", "lazy-locked", "eager", "memory", "memory-copied", "half", "scaled", "clipped", "turned", "indexed", "sampled", "kept", "kept-copied", "kept-eager", "bmp", "bmp8", "gif", "png", "png-plain", "jpeg", "jpeg-gray"};
+static const char *const LABELS[] = {FACTORIES, "cmyk", "cmyk-asked", "cmyk-back", "cmyk-same", "scaler", "filename", "gif-decoder", "gif-frame", "gif-pixels", "slash", "block", "xmp", "lazy", "lazy-copied", "lazy-locked", "eager", "memory", "memory-copied", "half", "scaled", "clipped", "turned", "indexed", "inked", "sampled", "kept", "kept-copied", "kept-eager", "bmp", "bmp8", "gif", "png", "png-plain", "jpeg", "jpeg-gray"};
 #define MASKED 31u
 
 static const char *const NAMES[] = {
@@ -192,6 +192,10 @@ static HRESULT on_frame(DWORD act) {
     case INDEXED:
         CALL1(wic, NEW_CONVERTER, &made);
         hr = CALL7(made, INITIALIZE, frame, &formats[F_IDX8].guid, 0, NULL, 0, 0, 12);
+        break;
+    case INKED:
+        CALL1(wic, NEW_CONVERTER, &made);
+        hr = CALL7(made, INITIALIZE, frame, &formats[F_CMYK].guid, 0, NULL, 0, 0, 0);
         break;
     case SAMPLED:
         CALL1(wic, NEW_PALETTE, &made);

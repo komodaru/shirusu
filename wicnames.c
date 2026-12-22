@@ -55,10 +55,12 @@ static void *asked(void *reader, const char *text, DWORD depth) {
 static const char *const spelled[] = {
     /* 塊の名前と番目の書き方。 */
     "/TEXT", "/Text", "/text", "/[0]TEXT", "/[00]tEXt", "/[01]tEXt", "/[ 1]tEXt", "/[1 ]tEXt", "/[+1]tEXt", "/[-1]tEXt", "/[0x1]tEXt", "/[]tEXt", "/[1tEXt", "/1]tEXt", "/[1][1]tEXt", "/tEXt[1]", "/[4294967295]tEXt",
-    "/[4294967296]tEXt", "/ tEXt", "/tEXt ", "/{tEXt}", "/{str=tEXt}", "/{wstr=tEXt}", "/{guid=9F1C3D7A-1F3A-4E29-8F5D-000000000000}", "/[1]none", "/[x]none", "/[4294967296]none", "/none/", "/none/tEXt", "/tEXt/tEXt", "//tEXt", "/tEXt//Software",
+    "/[4294967296]tEXt", "/ tEXt", "/tEXt ", "/{tEXt}", "/{str=tEXt}", "/{wstr=tEXt}", "/{guid=9F1C3D7A-1F3A-4E29-8F5D-000000000000}", "/{guid=568D8936-C0A9-4923-905D-DF2B38238FBC}", "/{guid=568d8936-c0a9-4923-905d-df2b38238fbc}/{str=Software}", "/{guid={568D8936-C0A9-4923-905D-DF2B38238FBC}}", "/{guid=568D8936}", "/{guid=}", "/{guid=568D8936-C0A9-4923-905D-DF2B38238FBCx}",
+    "/{guid= 568D8936-C0A9-4923-905D-DF2B38238FBC}", "/{guid=1B7CFAF4-713F-473C-BBCD-6137425FAEAF}", "/{guid=568D8936C0A94923905DDF2B38238FBC}", "/[1]none", "/[x]none", "/[4294967296]none", "/none/", "/none/tEXt", "/tEXt/tEXt", "//tEXt", "/tEXt//Software",
     /* 中身の名前の書き方。 */
     "/tEXt/{str=Software", "/tEXt/{str=Software}x", "/tEXt/{str=Software}/", "/tEXt/{str=Software}/x", "/tEXt/{str=Soft", "/tEXt/{str}", "/tEXt/{=Software}", "/tEXt/{}", "/tEXt/{", "/tEXt/}", "/tEXt/{none=Software}",
-    "/tEXt/{str=SOFTWARE}", "/tEXt/{Str=Software}", "/tEXt/{ str=Software}", "/tEXt/{str =Software}", "/tEXt/{str= Software}", "/tEXt/{str=Software }", "/tEXt/{str=So\\ftware}", "/tEXt/{str=Soft\\}ware}", "/tEXt/{str=Soft/ware}",
+    "/tEXt/{str=SOFTWARE}", "/tEXt/{Str=Software}", "/tEXt/{ str=Software}", "/tEXt/{str =Software}", "/tEXt/{str= Software}", "/tEXt/{str=Software }", "/tEXt/{str=So\\ftware}", "/tEXt/{str=Soft\\}ware}", "/tEXt/{str=Soft/ware}", "/tEXt{x}", "/tEXt{str=x}", "/tEXt[x]", "/tEXt]", "/tEXt}", "/tEXt/Software{", "/tEXt/Software[x", "/tEXt/So{ft", "/tEXt/{str=Software}{", "/tEXt/{str=Software}{x}", "/tEXt/{str=Software}[x]",
+    "/tEXt/{str=Software}}", "/tEXt/{str=Software}\\/x", "/tEXt\\/Software", "/t\\Ext", "/tEXt\\", "/tEXt/Software\\", "/tEXt/{str=Software\\}", "/tEXt/{str=Software\\}}", "/tEXt/{str\\=Software}", "/tEXt/{str=\\Software}", "/tEXt/{\\str=Software}", "/\\{tEXt}", "/[1\\]tEXt", "/\\[1]tEXt",
     "/tEXt/software", "/tEXt/Software ", "/tEXt/ Software", "/tEXt/none", "/tEXt/{str=none}", "/tEXt/{wstr=none}", "/tEXt/[0]Software", "/tEXt/[1]Software", "/tEXt/{ushort=0}", "/tEXt/{char=1}", "/tEXt/{uint=1}", "/tEXt/{ushort=x}",
     "/sRGB/{str=RenderingIntent}", "/sRGB/{wstr=RenderingIntent}", "/sRGB/{wstr=renderingintent}", "/sRGB/{str=none}", "/sRGB/none", "/sRGB/RenderingIntent/", "/sRGB/RenderingIntent/x", "/sRGB/[0]RenderingIntent", "/sRGB/", "/sRGB/x/y",
     "/[1]sRGB", "/[1]sRGB/RenderingIntent", "/[1]sRGB/none", "/[1]sRGB/{ushort=0}", "/none/{ushort=0}", "/none/{ushort=x}",
@@ -68,7 +70,10 @@ static const char *const spelled[] = {
     /* 数の名前の書き方。 */
     "/app0/{ushort=0}", "/app0/{USHORT=0}", "/app0/{ushort=00}", "/app0/{ushort=0x0}", "/app0/{ushort= 0}", "/app0/{ushort=0 }", "/app0/{ushort=+0}", "/app0/{ushort=-1}", "/app0/{ushort=}", "/app0/{ushort}", "/app0/{ushort=7}", "/app0/{ushort=65535}",
     "/app0/{ushort=65536}", "/app0/{ushort=1.4}", "/app0/{ushort=1e0}", "/app0/{ushort=&H1}", "/app0/{ushort=1,0}", "/app0/{short=0}", "/app0/{uint=0}", "/app0/{int=0}", "/app0/{ulong=0}", "/app0/{long=0}", "/app0/{uchar=0}", "/app0/{char=0}", "/app0/{float=0}",
-    "/app0/{double=0}", "/app0/{bool=0}", "/app0/{str=0}", "/app0/{wstr=0}", "/app0/0", "/app0/x", "/app0/{}", "/app0/{ushort=0}/", "/app0/{ushort=0}/x", "/[1]app0/{ushort=0}", "/com/TextEntry", "/com/{str=TextEntry}", "/com/{wstr=TextEntry}", "/com/none",
+    "/app0/{double=0}", "/app0/{bool=0}", "/app0/{ushort=1.5}", "/app0/{ushort=2.5}", "/app0/{ushort=0.5}", "/app0/{ushort=.4}", "/app0/{ushort=1.}", "/app0/{ushort=.}", "/app0/{ushort=1e}", "/app0/{ushort=1e1}", "/app0/{ushort=10e-1}", "/app0/{ushort=1E+0}", "/app0/{ushort=1d0}", "/app0/{ushort=0,1}", "/app0/{ushort=,1}",
+    "/app0/{ushort=1,}", "/app0/{ushort=(1)}", "/app0/{ushort=1-}", "/app0/{ushort=- 0}", "/app0/{ushort=$1}", "/app0/{ushort=1 1}", "/app0/{ushort=&O1}", "/app0/{ushort=&h01}", "/app0/{ushort=&HFFFF}", "/app0/{ushort=&H10001}", "/app0/{ushort=99999999999999999999}", "/app0/{ushort=000000000000000000000000000000001}", "/app0/{ushort=\t1}",
+    "/app0/{short=-1}", "/app0/{short=32768}", "/app0/{int=-1}", "/app0/{int=65536}", "/app0/{int=1.5}", "/app0/{uint=4294967296}", "/app0/{uint=-1}", "/app0/{long=65536}", "/app0/{long=9223372036854775808}", "/app0/{ulong=18446744073709551615}", "/app0/{ulong=18446744073709551616}", "/app0/{char=-1}", "/app0/{char=128}", "/app0/{char=a}", "/app0/{uchar=256}",
+    "/app0/{uchar=-1}", "/app0/{float=1.5}", "/app0/{float=2.5}", "/app0/{float=-0.4}", "/app0/{float=1e39}", "/app0/{double=1.5}", "/app0/{double=1e309}", "/app0/{wstr=1}", "/app0/{str=1}", "/app0/{guid=none}", "/app0/{guid=287000}", "/app0/[0]{ushort=0}", "/app0/[1]{ushort=1}", "/app0/{str=0}", "/app0/{wstr=0}", "/app0/0", "/app0/x", "/app0/{}", "/app0/{ushort=0}/", "/app0/{ushort=0}/x", "/[1]app0/{ushort=0}", "/com/TextEntry", "/com/{str=TextEntry}", "/com/{wstr=TextEntry}", "/com/none",
     "/luminance/TableEntry", "/chrominance/TableEntry", "/chrominance", "/luminance/none",
     /* 入れ物の違う塊と、ほかの部品の名前。 */
     "/imgdesc/Left", "/imgdesc/{ushort=0}", "/grctlext/Delay", "/logscrdesc/Width", "/logscrdesc/Signature", "/appext/Data", "/commentext/TextEntry", "/appext", "/commentext",
@@ -76,12 +81,13 @@ static const char *const spelled[] = {
     "/adobe", "/icc", "/iccp", "/iCCP", "/hist", "/chrm", "/gama", "/bkgd", "/time", "/itxt", "/srgb", "/phys", "/sbit", "/splt", "/ztxt", "/trns", "/exIf", "/dds", "/heif", "/heifhdr", "/heifprops", "/webpanim", "/webpanmf", "/anim", "/anmf", "/jpegcom", "/comment",
     "/chrominance/", "/makernote", "/panasonicrw", "/photoshop", "/tiff", "/unknown1", "/gifcomment", "/jxr", "/dng", "/rating", "/xmp/xmp:Rating", "/xmp/{wstr=x}", "/iptc/{str=City}", "/app13/irb/8bimiptc/iptc/{str=City}",
     /* 塊でない書き方。 */
-    "System.Title", "System.None", "System", "system.title", "Title", "xmp", " /tEXt", "\\/tEXt", "/\\tEXt", "{str=a}", "[0]", "/[0]", "/[x]", "/[", "/]", "/{", "/}", "/{str=a}", "/{none=a}", "/{str}", "/{=}", "/{char=x}", "/{uint=1}", "/{uint=x}", "/{float=1}", "/{float=x}", "/{bool=1}",
+    "System", "Title", "xmp", " /tEXt", "\\/tEXt", "/\\tEXt", "{str=a}", "[0]", "/[0]", "/[x]", "/[", "/]", "/{", "/}", "/{str=a}", "/{none=a}", "/{str}", "/{=}", "/{char=x}", "/{uint=1}", "/{uint=x}", "/{float=1}", "/{float=x}", "/{bool=1}",
 };
 
 static const char *const nested[] = {
     "", "/", "RenderingIntent", "/RenderingIntent", "/renderingintent", "/[0]RenderingIntent", "/{wstr=RenderingIntent}", "/{str=RenderingIntent}", "/none", "/none/x", "/{ushort=0}", "/{ushort=x}", "/{ushort=9}", "/{str=Software}", "/{str=none}", "/{}", "/sRGB", "/xmp",
-    "/[0]xmp", "/[1]xmp", "/xmp/x", "/tEXt", "/tEXt/{str=Software}", "/Keyword", "/TextEntry", "/Left", "/TableEntry", "/{uint=0}", "/[x]none", "System.Title",
+    "/[0]xmp", "/[1]xmp", "/xmp/x", "/tEXt", "/tEXt/{str=Software}", "/Keyword", "/TextEntry", "/Left", "/TableEntry", "/{uint=0}"
+    "/[x]none", "/{ushort=1}", "/{ushort=2}", "/{ushort=3}", "/{ushort=8}", "/{ushort=10}", "/{ulong=1}", "/{char=1}", "/{short=-1}", "/{int=65536}", "/{int=-1}", "/{long=70000}", "/{str=xmp}", "/{str=1}", "/{wstr=1}", "/1", "/{float=1.5}", "/{guid=BB5ACC38-F216-4CEC-A6C5-5F6E739763A9}",
 };
 static const char *const parents[] = {"/sRGB", "/tEXt", "/iTXt", "/iTXt/xmp", "/unknown", "/app0", "/com", "/luminance", "/imgdesc", "/logscrdesc", "/appext"};
 

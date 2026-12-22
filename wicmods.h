@@ -3,7 +3,7 @@
  *
  * 読み込む側は、工場を作る関数 made_factory と、放した後の片付け finish、工場だけの行の名前 FACTORIES とその数 FIRST_ACT、終わりの行 ENDING を決めて
  * から読み込む。工場だけの行の後は、その工場で guest/wicfiles.h の絵などを扱い、作った物を全て放す。
- * - cmyk は CMYK への変換、cmyk-asked はその変換ができるかを尋ねるだけ (CanConvert)、scaler は大きさの変換、filename は名前からの読み込み。
+ * - cmyk は CMYK への変換、cmyk-asked・cmyk-back・cmyk-same は CMYK への変換・CMYK からの変換・CMYK 同士の変換ができるかを尋ねるだけ (CanConvert)、scaler は大きさの変換、filename は名前からの読み込み。
  * - gif-decoder・gif-frame・gif-pixels は GIF をデコーダー・絵・画素まで読む。
  * - slash は GIF のファイルの覚え書きに "/" を尋ね、block は PNG の覚え書きの塊、xmp は XMP の塊を尋ねる。
  * - 他は、絵を一つ、覚え書きの読み手とパレットと形式の変換を含めて読む。
@@ -16,8 +16,8 @@ IMPORT BOOL WINAPI DeleteFileA(LPCSTR name);
 
 #define COUNT_OF(list) (sizeof(list) / sizeof(list)[0])
 
-enum { CMYK = FIRST_ACT, CMYK_ASKED, SCALED, NAMED, GIF_DECODER, GIF_FRAME, GIF_PIXELS, SLASH, BLOCK, XMP, PICTURES };
-static const char *const LABELS[] = {FACTORIES, "cmyk", "cmyk-asked", "scaler", "filename", "gif-decoder", "gif-frame", "gif-pixels", "slash", "block", "xmp", "bmp", "bmp8", "gif", "png", "png-plain", "jpeg", "jpeg-gray"};
+enum { CMYK = FIRST_ACT, CMYK_ASKED, CMYK_BACK, CMYK_SAME, SCALED, NAMED, GIF_DECODER, GIF_FRAME, GIF_PIXELS, SLASH, BLOCK, XMP, PICTURES };
+static const char *const LABELS[] = {FACTORIES, "cmyk", "cmyk-asked", "cmyk-back", "cmyk-same", "scaler", "filename", "gif-decoder", "gif-frame", "gif-pixels", "slash", "block", "xmp", "bmp", "bmp8", "gif", "png", "png-plain", "jpeg", "jpeg-gray"};
 #define RELEASES(which) 1
 
 static const char *const NAMES[] = {
@@ -152,8 +152,10 @@ static HRESULT make(DWORD which, void **object) {
         RELEASE(bitmap);
         return hr;
     case CMYK_ASKED:
+    case CMYK_BACK:
+    case CMYK_SAME:
         CALL1(wic, NEW_CONVERTER, &converter);
-        hr = CALL3(converter, CAN_CONVERT, &formats[F_BGR24].guid, &formats[F_CMYK].guid, &can);
+        hr = CALL3(converter, CAN_CONVERT, &formats[which == CMYK_ASKED ? F_BGR24 : F_CMYK].guid, &formats[which == CMYK_BACK ? F_BGR24 : F_CMYK].guid, &can);
         RELEASE(converter);
         return hr;
     case NAMED:

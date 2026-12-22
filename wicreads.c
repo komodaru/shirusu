@@ -5,6 +5,7 @@
 #include "wicfile.h"
 #include "wicfiles.h"
 #include "wicpngmade.h"
+#include "wicbig.h"
 
 #define E_FAIL ((HRESULT)0x80004005)
 #define E_NOTIMPL ((HRESULT)0x80004001)
@@ -286,6 +287,12 @@ void entry(void) {
     reading("png laced", work, used, 0, 0, 0);
     plain(100, 120, 20000, 100, 1);
     reading("png laced in one", work, used, 0, 0, 0);
+    from = 0;
+    for (i = 0; i < sizeof bigs / sizeof *bigs; i++) {
+        reading(bigs[i].name, big + from, bigs[i].size, 0, 0, 0);
+        reading(bigs[i].name, big + from, bigs[i].size, 0, 6000, 0);
+        from += bigs[i].size;
+    }
     reading("no picture", (const unsigned char *)"nothing here at all, really", 27, 0, 0, 0);
     reading("empty", (const unsigned char *)"", 0, 0, 0, 0);
     RELEASE(wic);

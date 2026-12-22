@@ -160,7 +160,7 @@ void entry(void) {
         {0xffffffffu, 0}, {0x80000000u, 0}, {0xffffffffu, 0xffffffffu},
     };
     static const DWORD modes[] = {
-        0, 1, 2, 3, 4, 5, 6, 7, 8, 16, 31, 0x100, 0x40000000u, 0x7ffffffeu, 0x7fffffffu, 0x80000000u, 0x80000001u,
+        0, 1, 2, 3, 4, 5, 6, 7, 8, 16, 31, 0x100, 0x40000000u, 0x7ffffff0u, 0x7ffffffcu, 0x7ffffffdu, 0x7ffffffeu, 0x7fffffffu, 0x80000000u, 0x80000001u,
         0x80000002u, 0x80000003u, 0x80000004u, 0x80000005u, 0x8fffffffu, 0xbfffffffu, 0xefffffffu, 0xfffffff0u,
         0xfffffffeu, 0xffffffffu,
     };
@@ -220,6 +220,34 @@ void entry(void) {
         show("empty.ready", CALL4(scaler, INITIALIZE, middle, 2, 2, 0));
         line("  middle", references(middle));
         RELEASE(scaler);
+        RELEASE(middle);
+        SetLastError(MARK);
+    }
+
+    /* 初期化の前の物の上に作る。行は源の種類、列は上の物の種類。 */
+    for (i = 0; i < 4; i++) {
+        static const DWORD slots[] = {NEW_CONVERTER, NEW_CLIPPER, NEW_FLIP, NEW_SCALER};
+        middle = made(slots[i]);
+        rect.x = rect.y = 0;
+        rect.w = rect.h = 1;
+        for (j = 0; j < 7; j++) {
+            put("upon ");
+            put_hex(i);
+            put(" ");
+            put_hex(j);
+            put("\r\n");
+            scaler = j < 4 ? made(slots[j]) : NULL;
+            show("  init", j == 0   ? CALL7(scaler, INITIALIZE, middle, &formats[F_BGRA].guid, 0, NULL, 0, 0, 0)
+                           : j == 1 ? CALL2(scaler, INITIALIZE, middle, &rect)
+                           : j == 2 ? CALL2(scaler, INITIALIZE, middle, 1)
+                           : j == 3 ? CALL4(scaler, INITIALIZE, middle, 1, 1, 0)
+                                    : CALL3(wic, NEW_BITMAP_SOURCE, middle, j - 4, &scaler));
+            line("  middle", references(middle));
+            if (scaler != NULL) {
+                RELEASE(scaler);
+            }
+            SetLastError(MARK);
+        }
         RELEASE(middle);
         SetLastError(MARK);
     }
@@ -332,12 +360,16 @@ void entry(void) {
         put("held ");
         put_hex(i);
         put(" ");
-        for (j = 0; j < 8; j++) {
+        for (j = 0; j < 9; j++) {
             void *top = j < 6 ? transformed(j, under, F_BGRA) : made(NEW_SCALER);
             if (j == 0) {
                 RELEASE(top);
                 top = made(NEW_CONVERTER);
                 CALL7(top, INITIALIZE, under, &formats[F_BGR24].guid, 0, NULL, 0, 0, 0);
+            } else if (j == 8) {
+                RELEASE(top);
+                top = made(NEW_CONVERTER);
+                CALL7(top, INITIALIZE, under, &formats[F_BGR24].guid, 9, NULL, 0, 0, 0);
             } else if (j >= 6) {
                 CALL4(top, INITIALIZE, under, 3, 3, j == 6 ? 0 : 4);
             }

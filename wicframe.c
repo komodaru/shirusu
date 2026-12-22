@@ -1,5 +1,6 @@
 /*
- * デコーダーの絵を源にする測定: 流れの種類ごとの最後のエラーと位置、上に作った物が足す参照、二つ目からの絵、置き場の大きさの桁あふれ。
+ * デコーダーの絵を源にする測定: 流れの種類ごとの最後のエラーと位置、上に作った物が足す参照、二つ目からの絵、置き場の大きさの桁あふれ、
+ * GIF のデコーダーのパレット。
  * ファイルは wicfiles.h。
  */
 #include "wicfile.h"
@@ -181,6 +182,55 @@ static void wrapped(const unsigned char *data, DWORD size) {
     RELEASE(decoder);
 }
 
+/* 全体の色の表と絵の色の表の有無を変えた、1x1 の GIF のデコーダーのパレット。透明色は 1 番。 */
+static void colorless(void) {
+    static const unsigned char end[] = {2, 2, 0x44, 1, 0, 0x3b};
+    unsigned char file[64];
+    DWORD way, i;
+    for (way = 0; way < 8; way++) {
+        void *decoder, *frame = NULL;
+        DWORD n = 0, w, h, bits;
+        static const unsigned char head[] = {'G', 'I', 'F', '8', '9', 'a', 1, 0, 1, 0};
+        static const unsigned char control[] = {0x21, 0xf9, 4, 1, 0, 0, 1, 0};
+        static const unsigned char place[] = {0x2c, 0, 0, 0, 0, 1, 0, 1, 0};
+        for (i = 0; i < sizeof head; i++) {
+            file[n++] = head[i];
+        }
+        file[n++] = way & 1 ? 0x80 : 0;
+        file[n++] = 0;
+        file[n++] = 0;
+        for (i = 0; way & 1 && i < 6; i++) {
+            file[n++] = (unsigned char)(10 + i);
+        }
+        for (i = 0; way & 4 && i < sizeof control; i++) {
+            file[n++] = control[i];
+        }
+        for (i = 0; i < sizeof place; i++) {
+            file[n++] = place[i];
+        }
+        file[n++] = way & 2 ? 0x80 : 0;
+        for (i = 0; way & 2 && i < 6; i++) {
+            file[n++] = (unsigned char)(100 + i);
+        }
+        for (i = 0; i < sizeof end; i++) {
+            file[n++] = end[i];
+        }
+        line("colors", way);
+        decoder = decoder_of(file, n);
+        if (decoder == NULL) {
+            continue;
+        }
+        colors_at(decoder, DECODER_PALETTE);
+        if (show("  frame", CALL2(decoder, DECODER_FRAME, 0, &frame)) == 0) {
+            outline(frame, &w, &h, &bits);
+            colors_of(frame);
+            corner(frame, w, h, bits);
+            RELEASE(frame);
+        }
+        RELEASE(decoder);
+    }
+}
+
 void entry(void) {
     DWORD i, at = 0;
     out = GetStdHandle(STD_OUTPUT_HANDLE);
@@ -193,6 +243,7 @@ void entry(void) {
         wrapped(small + at, files[i].size);
         at += files[i].size;
     }
+    colorless();
     RELEASE(wic);
     ExitProcess(42);
 }

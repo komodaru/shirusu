@@ -46,7 +46,7 @@ static inline void ink(void) {
 /* ファイル `number` の絵の覚え書きに、名前 `name` を二度尋ねる。 */
 static inline void asked(DWORD number, const char *name) {
     void *stream = NULL, *decoder = NULL, *frame = NULL, *reader = NULL;
-    WCHAR text[32];
+    WCHAR text[64];
     DWORD i, at = 0;
     for (i = 0; i < number; i++) {
         at += files[i].size;

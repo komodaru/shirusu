@@ -10,6 +10,8 @@
 
 IMPORT HANDLE WINAPI LoadLibraryA(LPCSTR name);
 IMPORT void *WINAPI GetProcAddress(HANDLE module, LPCSTR name);
+IMPORT HANDLE WINAPI CreateFileA(LPCSTR name, DWORD access, DWORD share, void *security, DWORD how, DWORD flags, HANDLE template);
+IMPORT BOOL WINAPI DeleteFileA(LPCSTR name);
 
 typedef HRESULT(WINAPI *CREATE)(DWORD, void **);
 
@@ -85,10 +87,19 @@ static HRESULT picture(DWORD number) {
 
 /* 絵のファイルを名前で読む。 */
 static HRESULT named(void) {
-    static const WCHAR path[] = {'w', 'i', 'c', 'm', 'o', 'd', 's', '.', 'p', 'n', 'g', 0};
+    static const WCHAR path[] = {'w', 'i', 'c', 'm', 'o', 'd', 's', '.', 't', 'm', 'p', 0};
     void *decoder = NULL;
-    CALL5(wic, DECODER_FILE, path, NULL, 0x80000000u, 0, &decoder);
-    return decoder != NULL;
+    HRESULT hr;
+    DWORD done = 0;
+    HANDLE file = CreateFileA("wicmods.tmp", 0x40000000u, 0, NULL, 2, 0x80, NULL);
+    WriteFile(file, small, files[0].size, &done, NULL);
+    CloseHandle(file);
+    hr = CALL5(wic, DECODER_FILE, path, NULL, 0x80000000u, 0, &decoder);
+    if (decoder != NULL) {
+        RELEASE(decoder);
+    }
+    DeleteFileA("wicmods.tmp");
+    return hr;
 }
 
 static HRESULT make(DWORD which, void **object) {

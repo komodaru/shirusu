@@ -71,7 +71,14 @@ static void *got(void *reader, const WCHAR *name, int asks) {
     if (hr == 0 && asks) {
         line("   kind", variant[0] & 0xffff);
         if ((variant[0] & 0xffff) == 13) {
-            return (void *)variant[2];
+            void *object = (void *)variant[2], *inner = NULL, *unknown = NULL;
+            did("reader", QUERY(object, &IID_READER, &inner));
+            QUERY(inner, &IID_UNKNOWN, &unknown);
+            line("   same", (DWORD)(object == inner) | (DWORD)(object == unknown) << 1);
+            RELEASE(unknown);
+            RELEASE(object);
+            SetLastError(MARK);
+            return inner;
         }
     }
     return NULL;
@@ -86,7 +93,7 @@ static void *asked(void *reader, const char *text, int asks) {
 /* 名前を並べ、値を読む。失敗しても三度まで続ける。 */
 static void listed(void *reader, DWORD depth) {
     void *names = NULL;
-    DWORD failures = 0, count = 0;
+    DWORD failures = 0, count = 0, listed_some = 0;
     GUID guid;
     WCHAR place[64];
     did("container", CALL1(reader, READER_CONTAINER, &guid));
@@ -106,8 +113,15 @@ static void listed(void *reader, DWORD depth) {
             line("   out", placed(name));
             continue;
         }
+        listed_some = 1;
         inner = got(reader, name, 1);
-        got(reader, name, 1);
+        {
+            void *again = got(reader, name, 1);
+            if (again != NULL) {
+                RELEASE(again);
+                SetLastError(MARK);
+            }
+        }
         got(reader, name, 0);
         if (inner != NULL) {
             if (depth < 2) {
@@ -118,7 +132,9 @@ static void listed(void *reader, DWORD depth) {
         did("free", (CoTaskMemFree(name), 0));
     }
     did("reset", CALL0(names, ENUM_RESET));
-    did("skip", CALL1(names, ENUM_SKIP, 1));
+    if (listed_some) {
+        did("skip", CALL1(names, ENUM_SKIP, 1));
+    }
     {
         void *clone = NULL;
         did("clone", CALL1(names, ENUM_CLONE, &clone));
@@ -169,7 +185,10 @@ __attribute__((noreturn)) static void stepped(DWORD first, DWORD count) {
                 if (inner != NULL) {
                     RELEASE(inner);
                 }
-                asked(reader, wanted[i], 1);
+                inner = asked(reader, wanted[i], 1);
+                if (inner != NULL) {
+                    RELEASE(inner);
+                }
                 closed(reader);
             }
         }

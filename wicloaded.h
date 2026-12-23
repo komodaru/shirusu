@@ -5,7 +5,7 @@
 IMPORT HANDLE WINAPI LoadLibraryA(LPCSTR name);
 IMPORT HANDLE WINAPI GetModuleHandleA(LPCSTR name);
 
-static void loaded(void) {
+static inline void loaded(void) {
     line("  windowscodecs", GetModuleHandleA("windowscodecs.dll") != NULL);
     line("  oleaut32", GetModuleHandleA("oleaut32.dll") != NULL);
     line("  extension", GetModuleHandleA("windowscodecsext.dll") != NULL);

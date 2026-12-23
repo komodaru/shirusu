@@ -37,9 +37,16 @@ static void dirty(DWORD with) {
     }
 }
 
+static void memory_copy(unsigned char *to, const unsigned char *from, DWORD count) {
+    DWORD i;
+    for (i = 0; i < count; i++) {
+        to[i] = from[i];
+    }
+}
+
 void entry(void) {
     DWORD from, to, x, i, seen = 0;
-    unsigned char row[64], shown[2][64];
+    unsigned char row[64], shown[2][64], whole[64];
     void *wic, *bitmap, *scaler;
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     wic = factory();
@@ -60,7 +67,10 @@ void entry(void) {
                     RELEASE(scaler);
                     RELEASE(bitmap);
                 }
-                for (i = 0; i < to - x && shown[0][i] == shown[1][i]; i++) {
+                if (x == 0) {
+                    memory_copy(whole, shown[0], to);
+                }
+                for (i = 0; i < to - x && shown[0][i] == shown[1][i] && shown[0][i] == whole[x + i]; i++) {
                 }
                 if (i < to - x) {
                     seen++;
@@ -72,6 +82,8 @@ void entry(void) {
                     put(" pixel ");
                     put_number(x + i);
                     put("=");
+                    put_number(whole[x + i]);
+                    put(",");
                     put_number(shown[0][i]);
                     put(",");
                     put_number(shown[1][i]);

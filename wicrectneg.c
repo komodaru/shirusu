@@ -310,73 +310,55 @@ static void both(void) {
     rect(1, 2, 5, 6, &source);
 }
 
+static void over(void *src, int x, int y, int w, int h) {
+    void *made = NULL;
+    HRESULT hr;
+    UINT mw = 0, mh = 0;
+    put("rect ");
+    put_hex((DWORD)x);
+    put(",");
+    put_hex((DWORD)y);
+    put(",");
+    put_hex((DWORD)w);
+    put(",");
+    put_hex((DWORD)h);
+    hr = CALL6(wic, NEW_BITMAP_RECT, src, x, y, w, h, &made);
+    told("made", hr);
+    if (hr >= 0) {
+        CALL2(made, GET_SIZE, &mw, &mh);
+        put(" size ");
+        number(mw);
+        put("x");
+        number(mh);
+        copied(made, NULL, 64, 2048);
+        RELEASE(made);
+    } else {
+        ended();
+    }
+}
+
 void entry(void) {
-    static const DWORD kinds[] = {F_GRAY8, F_BGR24, F_IDX4, F_IDX8, F_BW, F_BGRA};
+    static const int rects[][4] = {{-1, 0, 5, 5}, {-5, 0, 5, 5}, {-10, 0, 5, 5}, {0, -2, 3, 3}, {-1, -1, 100, 100}, {(int)0x80000000u, 0, 5, 5}, {-13, 0, 20, 5},
+        {-1, 0, 1, 1}, {0x7fffffff, 0, 1, 1}, {1, 0, 0x7fffffff, 1}, {-1, 0, 0x7fffffff, 1}, {0, 0, (int)0x80000000u, 1}, {-1, 0, 0, 1}};
+    static unsigned char data[13 * 19];
+    void *own = NULL;
     DWORD i;
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     source.table = source_table;
     wic = factory();
-    for (i = 0; i < 6; i++) {
-        reset(kinds[i]);
-        put(formats[kinds[i]].name);
-        ended();
-        both();
+    for (i = 0; i < sizeof data; i++) {
+        data[i] = (unsigned char)(i + 1);
     }
-    put("args\r\n");
-    reset(F_GRAY8);
-    bitmap(3, &source, &source);
-    reset(F_GRAY8);
-    bitmap(0xffffffffu, &source, &source);
-    reset(F_GRAY8);
-    bitmap(2, &source, NULL);
-    reset(F_GRAY8);
-    bitmap(2, NULL, &source);
-    reset(F_GRAY8);
-    rect(1, 2, 5, 6, NULL);
-    reset(F_GRAY8);
-    rect(0, 0, 13, 19, &source);
-    reset(F_GRAY8);
-    rect(0, 0, 100, 100, &source);
-    reset(F_GRAY8);
-    rect(-1, 0, 5, 5, &source);
-    reset(F_GRAY8);
-    rect(0, 0, 0, 5, &source);
-    reset(F_GRAY8);
-    rect(0, 0, -1, 5, &source);
-    reset(F_GRAY8);
-    rect(12, 18, 5, 5, &source);
-    reset(F_GRAY8);
-    rect(13, 0, 1, 1, &source);
-    for (i = 0; i < 2; i++) {
-        put("answer ");
-        put_hex(i ? 1 : ODD);
-        ended();
-        put("second format\r\n");
-        reset(F_IDX8), fail_at = FORMATTED, skipped = 1, answer = i ? 1 : ODD;
-        both();
-        put("copy\r\n");
-        reset(F_GRAY8), fail_at = COPIED, copies_left = 0, answer = i ? 1 : ODD, wrote = i;
-        both();
+    CALL7(wic, NEW_BITMAP_MEMORY, 13, 19, &formats[F_GRAY8].guid, 13, sizeof data, data, &own);
+    for (i = 0; i < sizeof rects / sizeof *rects; i++) {
+        reset(F_GRAY8);
+        put("guest ");
+        over(&source, rects[i][0], rects[i][1], rects[i][2], rects[i][3]);
+        put("own ");
+        over(own, rects[i][0], rects[i][1], rects[i][2], rects[i][3]);
     }
-    put("second size\r\n");
-    reset(F_GRAY8), fail_at = SIZED, skipped = 1;
-    both();
-    put("format changes\r\n");
-    reset(F_GRAY8), format2 = F_BGR24 + 1;
-    both();
-    reset(F_BGR24), format2 = F_GRAY8 + 1;
-    both();
-    reset(F_GRAY8), format2 = F_IDX8 + 1;
-    both();
-    reset(F_IDX8), format2 = F_GRAY8 + 1;
-    both();
-    put("size changes\r\n");
-    reset(F_GRAY8), wide2 = 5, high2 = 4;
-    both();
-    reset(F_GRAY8), wide = 5, high = 4, wide2 = 13, high2 = 19;
-    both();
-    reset(F_GRAY8), wide = 5, high = 4, wide2 = 13, high2 = 19;
-    rect(1, 2, 8, 8, &source);
+    put("no colors\r\n");
+    reset(F_IDX8);
     RELEASE(wic);
     ExitProcess(42);
 }

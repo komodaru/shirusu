@@ -55,12 +55,12 @@ static void run(DWORD w, DWORD h, int laced, DWORD block, DWORD cut, int bytewis
             fill(shown, 0xcc, sizeof shown);
             if (bytewise) {
                 for (y = 0; y < h; y++) {
-                    int rect[4] = {0, (INT32)y, (INT32)w, 1};
+                    int rect[4] = {0, (int)y, (int)w, 1};
                     hr = CALL4(frame, COPY_PIXELS, rect, w, w, shown + y * w);
                     if (hr < 0) show("  row", hr);
                 }
             } else {
-                hr = CALL4(frame, COPY_PIXELS, NULL, w, w * h, out);
+                hr = CALL4(frame, COPY_PIXELS, NULL, w, w * h, shown);
                 show("  copy", hr);
             }
             for (y = 0; y < h; y++) bytes("  ", shown + y * w, w);

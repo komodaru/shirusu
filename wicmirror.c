@@ -252,37 +252,39 @@ static void hex2(unsigned char v) {
 }
 void entry(void) {
     static const DWORD kinds[] = {F_BW, F_IDX2, F_IDX4};
-    DWORD i, w, x, j, k;
-    HRESULT hr;
-    void *made;
+    static unsigned char data[64];
+    DWORD i, w, o, k;
     out = GetStdHandle(STD_OUTPUT_HANDLE);
-    source.table = source_table;
     wic = factory();
-    high = 1;
+    for (k = 0; k < 64; k++) data[k] = (unsigned char)(0x12 + k * 0x22 + k / 7);
     for (i = 0; i < 3; i++) {
         format_at = kinds[i];
-        for (w = 1; w <= 20; w++) {
-            WICRECT rect;
-            wide = 27;
-            refs = 1;
-            made = turned(8, &hr);
-            for (x = 0; x < 1; x++) {
-                rect.x = (int)x; rect.y = 0; rect.w = (int)w; rect.h = 1;
+        for (w = 1; w <= 24; w++) {
+            void *bitmap = NULL, *made = NULL;
+            GUID g = formats[format_at].guid;
+            HRESULT hr = CALL7(wic, 20, w, 2, &g, 16, 32, data, &bitmap);
+            for (o = 8; o <= 10; o += 2) {
+                WICRECT rect;
+                rect.x = 0; rect.y = 0; rect.w = (int)w; rect.h = 2;
+                CALL1(wic, NEW_FLIP, &made);
+                CALL2(made, INITIALIZE, bitmap, o == 10 ? 2 : 8);
                 fill(pixels, 0xcc, sizeof pixels);
                 put(formats[format_at].name);
                 say("w=");
                 number(w);
-                say("x=");
-                number(x);
-                CALL4(made, COPY_PIXELS, &rect, 64, 2048, pixels);
+                say("o=");
+                number(o);
+                CALL4(made, COPY_PIXELS, &rect, 32, 64, pixels);
                 say("");
-                for (k = 0; k < 12; k++) hex2(pixels[k]);
+                for (k = 0; k < 14; k++) hex2(pixels[k]);
+                say("");
+                for (k = 32; k < 46; k++) hex2(pixels[k]);
                 ended();
+                RELEASE(made);
             }
-            RELEASE(made);
+            RELEASE(bitmap);
         }
     }
-    (void)j;
     RELEASE(wic);
     ExitProcess(42);
 }

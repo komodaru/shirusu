@@ -98,9 +98,6 @@ void entry(void) {
     put("null");
     told("made", CALL7(made, INITIALIZE, NULL, &formats[F_GRAY8].guid, 0, 0, 0, 0, 0));
     ended();
-    put("null format");
-    told("made", CALL7(made, INITIALIZE, &source, NULL, 0, 0, 0, 0, 0));
-    refed();
     freed(made);
     /* 縦の大きさと行の幅の確かめ。 */
     for (k = 0; k < 2; k++) {

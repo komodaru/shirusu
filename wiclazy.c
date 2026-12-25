@@ -225,188 +225,100 @@ static inline void *clipped(const WICRECT *rect, HRESULT *hr) {
     *hr = CALL2(made, INITIALIZE, &source, rect);
     return made;
 }
-/* ゲストの作った源の上の大きさの変換の測定の共通の手順。wicguestscale.c と wicguestscalemodes.c が使う。 */
+/* 遅れて写すビットマップ (作り方 0 と 1) の、大きさ・解像度・パレット・源の失敗・上に物を重ねたときの測定。 */
 
-static inline void title(DWORD format, DWORD mode, UINT w, UINT h) {
-    put(formats[format].name);
-    put(" mode");
-    number(mode);
+static void said(const char *name, DWORD value) {
     put(" ");
-    number(w);
-    put("x");
-    number(h);
+    put(name);
+    put("=");
+    number(value);
 }
 
-static inline void *made_of(DWORD format, DWORD mode, UINT w, UINT h) {
+static void *lazy(DWORD option) {
     void *made = NULL;
-    HRESULT hr;
-    refs = 1;
-    format_at = format;
-    title(format, mode, w, h);
-    CALL1(wic, NEW_SCALER, &made);
-    SetLastError(MARK);
-    hr = CALL4(made, INITIALIZE, &source, w, h, mode);
-    told("made", hr);
-    if (GetLastError() != MARK) {
-        put(" error=");
-        put_hex(GetLastError());
-    }
-    SetLastError(MARK);
-    put(" refs=");
-    number(refs);
-    ended();
+    put(" option="); number(option);
+    told("made", CALL3(wic, NEW_BITMAP_SOURCE, &source, option, &made));
+    said("refs", refs);
     return made;
 }
 
-static inline void gone(void *made) {
-    RELEASE(made);
-    put("  freed refs=");
-    number(refs);
-    ended();
-}
-
-static inline void part(void *made, int x, int y, int w, int h, UINT stride) {
-    WICRECT rect = {x, y, w, h};
-    put("  rect ");
-    number((DWORD)x);
-    put(",");
-    number((DWORD)y);
-    put(",");
-    number((DWORD)w);
-    put(",");
-    number((DWORD)h);
-    copied(made, &rect, stride, sizeof pixels);
-}
-
-static inline void facts(void *made) {
-    UINT w = 0, h = 0;
-    GUID format;
-    DWORD x[2] = {0, 0}, y[2] = {0, 0};
-    void *palette = NULL;
-    put("  size:");
-    told("size", CALL2(made, GET_SIZE, &w, &h));
-    put(" ");
-    number(w);
-    put("x");
-    number(h);
-    ended();
-    fill(&format, 0, sizeof format);
-    put("  format:");
-    told("format", CALL1(made, GET_FORMAT, &format));
-    put(" ");
-    put_hex(format.data1);
-    put(":");
-    number(format.data4[7]);
-    ended();
-    put("  resolution:");
-    told("resolution", CALL2(made, GET_RESOLUTION, x, y));
-    put(" ");
-    put_hex(x[1]);
-    put(" ");
-    put_hex(y[1]);
-    ended();
-    CALL1(wic, NEW_PALETTE, &palette);
-    put("  palette:");
-    told("palette", CALL1(made, COPY_PALETTE, palette));
-    ended();
-    RELEASE(palette);
-}
-
-static inline void nulls(void *made) {
-    UINT w;
-    DWORD x[2];
-    WICRECT rect = {0, 0, 2, 2}, outside = {6, 0, 2, 2}, negative = {-1, 0, 2, 2}, empty = {0, 0, 0, 0};
-    put("  null size:");
-    told("size", CALL2(made, GET_SIZE, &w, NULL));
-    ended();
-    put("  null format:");
-    told("format", CALL1(made, GET_FORMAT, NULL));
-    ended();
-    put("  null resolution:");
-    told("resolution", CALL2(made, GET_RESOLUTION, x, NULL));
-    ended();
-    put("  null palette:");
-    told("palette", CALL1(made, COPY_PALETTE, NULL));
-    ended();
-    put("  null out:");
-    told("copy", CALL4(made, COPY_PIXELS, &rect, 100, 1024, NULL));
-    ended();
-    put("  outside:");
-    copied(made, &outside, 100, 1024);
-    put("  negative:");
-    copied(made, &negative, 100, 1024);
-    put("  empty:");
-    copied(made, &empty, 100, 1024);
-    put("  narrow:");
-    copied(made, &rect, 1, 1024);
-    put("  short:");
-    copied(made, &rect, 100, 101);
-    put("  whole:");
+static void use(void *made) {
     copied(made, NULL, 100, 4096);
 }
-/*
- * ゲストの作った源の上の大きさの変換の測定: 補間と大きさごとの読み方と、写しの途中の失敗。
- */
 
-static void modes(const DWORD *some, DWORD count) {
-    DWORD i, mode, t;
-    static const UINT sizes[][2] = {{7, 10}, {26, 38}, {13, 19}};
-    for (i = 0; i < count; i++) {
-        for (mode = 0; mode < 5; mode++) {
-            for (t = 0; t < 3; t++) {
-                UINT w = sizes[t][0], h = sizes[t][1];
-                void *made = made_of(some[i], mode, w, h);
-                part(made, 0, 0, (int)w, 3, 128);
-                part(made, 0, 3, (int)w, 3, 128);
-                part(made, 1, 2, 2, 2, 128);
-                part(made, 1, 3, 2, 2, 128);
-                part(made, 1, 3, 2, 2, 128);
-                part(made, (int)w - 3, (int)h - 2, 3, 2, 128);
-                part(made, 0, 0, (int)w, (int)h, w * 4 < 100 ? 100 : 104);
-                gone(made);
-            }
-        }
-    }
-}
-
-/* 途中の行で断った後の同じ物の写しは、ここでは測らない (Windows の残す行が補間ごとに違う)。初めの行で断った後は写し直す。 */
-static void broken_copying(void) {
-    DWORD mode, k, again;
+static void start(DWORD format) {
+    format_at = format;
+    refs = 1;
+    fail_at = NEVER;
+    skipped = 0;
+    wrote = 0;
+    copies_left = 0;
     answer = ODD;
-    for (mode = 0; mode < 5; mode++) {
-        for (k = 0; k < 6; k++) {
-            for (again = 0; again < (k == 0 ? 2u : 1u); again++) {
-                void *made;
-                put("copy fail ");
-                number(k);
-                put(" ");
-                made = made_of(F_BGR24, mode, 7, 10);
-                fail_at = COPIED;
-                copies_left = k;
-                part(made, 0, 0, 7, 10, 100);
-                fail_at = NEVER;
-                if (k == 0) {
-                    if (again) {
-                        part(made, 0, 1, 7, 9, 100);
-                    } else {
-                        part(made, 0, 0, 7, 10, 100);
-                    }
-                }
-                gone(made);
-            }
-        }
-    }
+    wide = WIDE;
+    high = HIGH;
 }
 
 void entry(void) {
+    static const DWORD kinds[] = {F_GRAY8, F_IDX4};
+    static const DWORD stages[] = {QUERIED, SIZED, FORMATTED, RESOLVED, COLORED, COPIED};
+    DWORD i, option, k, step;
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     source.table = source_table;
     wic = factory();
-    wide = WIDE;
-    high = HIGH;
-    static const DWORD colored[] = {F_BGR24};
-    modes(colored, 1);
-    broken_copying();
+    for (i = 0; i < 2; i++) for (option = 0; option < 2; option++) {
+        void *made, *palette = NULL, *other = NULL;
+        DWORD w = 0, h = 0, x[2] = {0, 0}, y[2] = {0, 0};
+        start(kinds[i]);
+        put("getters"); made = lazy(option);
+        told("size", CALL2(made, GET_SIZE, &w, &h)); said("w", w); said("h", h);
+        told("resolution", CALL2(made, GET_RESOLUTION, x, y)); put(" "); put_hex(x[1]); put(" "); put_hex(y[1]);
+        told("size-null", CALL2(made, GET_SIZE, NULL, &h));
+        CALL1(wic, NEW_PALETTE, &palette);
+        told("palette", CALL1(made, COPY_PALETTE, palette));
+        said("refs", refs);
+        ended();
+        use(made);
+        use(made);
+        put("after"); told("size", CALL2(made, GET_SIZE, &w, &h)); told("resolution", CALL2(made, GET_RESOLUTION, x, y)); told("palette", CALL1(made, COPY_PALETTE, palette)); said("refs", refs); ended();
+        RELEASE(palette); RELEASE(made); put(" freed"); said("refs", refs); ended();
+        /* 写す矩形の外は、写す前に断るか */
+        start(kinds[i]);
+        put("outside"); made = lazy(option);
+        { WICRECT far = {100, 0, 1, 1}; copied(made, &far, 100, 4096); }
+        copied(made, NULL, 1, 4096);
+        copied(made, NULL, 100, 1);
+        RELEASE(made); put(" freed"); said("refs", refs); ended();
+        for (step = 0; step < 6; step++) {
+            start(kinds[i]);
+            put("fail"); said("stage", stages[step]); made = lazy(option);
+            ended();
+            fail_at = stages[step];
+            use(made);
+            fail_at = NEVER;
+            use(made);
+            use(made);
+            RELEASE(made); put(" freed"); said("refs", refs); ended();
+        }
+        for (k = 0; k < 3; k++) {
+            start(kinds[i]);
+            put("over"); said("kind", k); made = lazy(option);
+            if (k == 0) {
+                CALL1(wic, NEW_CONVERTER, &other);
+                told("init", CALL6(other, 8, made, &formats[F_BGR24].guid, 0, NULL, 0, 0));
+            } else if (k == 1) {
+                CALL1(wic, NEW_SCALER, &other);
+                told("init", CALL4(other, 8, made, 7, 5, 0));
+            } else {
+                CALL1(wic, NEW_CLIPPER, &other);
+                { WICRECT cut = {1, 2, 4, 3}; told("init", CALL2(other, 8, made, &cut)); }
+            }
+            said("refs", refs);
+            ended();
+            use(other);
+            use(other);
+            RELEASE(other); RELEASE(made); put(" freed"); said("refs", refs); ended();
+        }
+    }
     RELEASE(wic);
     ExitProcess(42);
 }

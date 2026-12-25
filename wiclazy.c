@@ -243,7 +243,7 @@ static void *lazy(DWORD option) {
 }
 
 static void use(void *made) {
-    copied(made, NULL, 100, 4096);
+    { WICRECT full = {0, 0, WIDE, HIGH}; copied(made, &full, 100, 4096); }
 }
 
 static void start(DWORD format) {
@@ -285,8 +285,8 @@ void entry(void) {
         start(kinds[i]);
         put("outside"); made = lazy(option);
         { WICRECT far = {100, 0, 1, 1}; copied(made, &far, 100, 4096); }
-        copied(made, NULL, 1, 4096);
-        copied(made, NULL, 100, 1);
+        copied(made, NULL, 100, 4096);
+        { WICRECT full = {0, 0, WIDE, HIGH}; copied(made, &full, 1, 4096); copied(made, &full, 100, 1); }
         RELEASE(made); put(" freed"); said("refs", refs); ended();
         for (step = 0; step < 6; step++) {
             start(kinds[i]);
@@ -304,7 +304,7 @@ void entry(void) {
             put("over"); said("kind", k); made = lazy(option);
             if (k == 0) {
                 CALL1(wic, NEW_CONVERTER, &other);
-                told("init", CALL6(other, 8, made, &formats[F_BGR24].guid, 0, NULL, 0, 0));
+                told("init", CALL7(other, 8, made, &formats[F_BGR24].guid, 0, NULL, 0, 0, 0));
             } else if (k == 1) {
                 CALL1(wic, NEW_SCALER, &other);
                 told("init", CALL4(other, 8, made, 7, 5, 0));

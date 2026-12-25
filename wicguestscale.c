@@ -407,12 +407,13 @@ static void broken_making(void) {
     }
 }
 
+/* 途中の行で断った後の同じ物の写しは、ここでは測らない (Windows の残す行が補間ごとに違う)。初めの行で断った後は写し直す。 */
 static void broken_copying(void) {
     DWORD mode, k, again;
     answer = ODD;
     for (mode = 0; mode < 5; mode++) {
         for (k = 0; k < 6; k++) {
-            for (again = 0; again < 2; again++) {
+            for (again = 0; again < (k == 0 ? 2u : 1u); again++) {
                 void *made;
                 put("copy fail ");
                 number(k);
@@ -422,10 +423,12 @@ static void broken_copying(void) {
                 copies_left = k;
                 part(made, 0, 0, 7, 10, 100);
                 fail_at = NEVER;
-                if (again) {
-                    part(made, 0, 1, 7, 9, 100);
-                } else {
-                    part(made, 0, 0, 7, 10, 100);
+                if (k == 0) {
+                    if (again) {
+                        part(made, 0, 1, 7, 9, 100);
+                    } else {
+                        part(made, 0, 0, 7, 10, 100);
+                    }
                 }
                 gone(made);
             }

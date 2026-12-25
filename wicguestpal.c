@@ -118,7 +118,10 @@ static HRESULT WINAPI my_palette(void *this, void *palette) {
         return (HRESULT)0x80070057;
     }
     if (fail_at == COLORED) {
-        return (HRESULT)answer;
+        if (skipped == 0) {
+            return (HRESULT)answer;
+        }
+        skipped--;
     }
     return CALL2(palette, PALETTE_CUSTOM, colors, 4);
 }
@@ -228,11 +231,13 @@ static inline void *clipped(const WICRECT *rect, HRESULT *hr) {
 }
 
 static DWORD size_calls, format_calls, wide2, high2, format2;
+/* 大きさと形式が変わるのは何度目の呼び出しからか。 */
+static DWORD size_from, format_from;
 
 /* 二度目からの大きさと形式が変わる源の方法。 */
 static HRESULT WINAPI changing_size(void *this, UINT *w, UINT *h) {
     HRESULT hr = my_size(this, w, h);
-    if (++size_calls > 1 && wide2) {
+    if (++size_calls >= size_from && wide2) {
         *w = wide2;
         *h = high2;
     }
@@ -241,7 +246,7 @@ static HRESULT WINAPI changing_size(void *this, UINT *w, UINT *h) {
 
 static HRESULT WINAPI changing_format(void *this, GUID *format) {
     HRESULT hr = my_format(this, format);
-    if (++format_calls > 1 && format2) {
+    if (++format_calls >= format_from && format2) {
         *format = formats[format2 - 1].guid;
     }
     return hr;
@@ -297,6 +302,7 @@ static void reset(DWORD format) {
     high = HIGH;
     refs = 1;
     wide2 = high2 = format2 = size_calls = format_calls = 0;
+    size_from = format_from = 2;
 }
 
 static void started(const char *name, DWORD format) {
@@ -409,6 +415,56 @@ void entry(void) {
             put(" ");
             number(stage);
             fail_at = stage;
+            made(16, 0);
+        }
+    }
+    {
+        static const DWORD firsts[] = {F_GRAY8, F_BGR24, F_IDX8, F_CMYK};
+        static const DWORD thirds[] = {F_GRAY8, F_BGR24, F_IDX8, F_CMYK, F_BGRA};
+        static const DWORD spans[][4] = {{13, 19, 0x7fffffffu, 1}, {0x7fffffffu, 1, 13, 19}, {13, 19, 0, 0}, {13, 19, 20, 19}, {13, 19, 13, 18}};
+        DWORD n;
+        for (n = 3; n <= 4; n++) {
+            for (i = 0; i < 4; i++) {
+                for (k = 0; k < 5; k++) {
+                    if (firsts[i] == thirds[k]) {
+                        continue;
+                    }
+                    started("later", firsts[i]);
+                    put(" ");
+                    number(n);
+                    put(" ");
+                    put(formats[thirds[k]].name);
+                    format2 = thirds[k] + 1;
+                    format_from = n;
+                    made(16, 0);
+                }
+            }
+        }
+        for (k = 0; k < sizeof spans / sizeof *spans; k++) {
+            for (i = 0; i < 2; i++) {
+                started("span", kinds[i]);
+                put(" ");
+                number(k);
+                wide = spans[k][0];
+                high = spans[k][1];
+                wide2 = spans[k][2];
+                high2 = spans[k][3];
+                if (wide2 == 0) {
+                    wide2 = 1;
+                    high2 = 0;
+                }
+                made(16, 0);
+            }
+        }
+        for (k = 0; k < 2; k++) {
+            /* 二度目のパレットだけを断る。 */
+            started("again", F_BGR24);
+            put(" palette ");
+            number(k);
+            format2 = F_IDX8 + 1;
+            fail_at = COLORED;
+            skipped = 1;
+            answer = k ? 1 : ODD;
             made(16, 0);
         }
     }

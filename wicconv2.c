@@ -76,7 +76,7 @@ void entry(void) {
             if (k == 1) dither = 99;
             if (k == 2) kind = 99;
             if (k == 3) high_word = 0x40690000;
-            if (k == 4) target = &formats[F_IDX8].guid;
+            if (k == 4) target = &formats[i == 2 ? F_BGR24 : F_IDX8].guid;
             if (k == 5) { target = &formats[F_IDX8].guid; kind = 3; dither = 99; }
             if (k == 6) { target = &formats[F_IDX8].guid; palette = empty_palette; }
             if (k == 7) { target = &formats[i == 0 ? F_BGR24 : i == 1 ? F_IDX4 : F_GRAY8].guid; dither = 99; high_word = 0x40690000; }

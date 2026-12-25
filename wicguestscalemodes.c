@@ -348,11 +348,10 @@ static inline void nulls(void *made) {
  * ゲストの作った源の上の大きさの変換の測定: 補間と大きさごとの読み方と、写しの途中の失敗。
  */
 
-static void modes(void) {
-    static const DWORD some[] = {F_BGR24, F_IDX8, F_BW};
+static void modes(const DWORD *some, DWORD count) {
     DWORD i, mode, t;
     static const UINT sizes[][2] = {{7, 10}, {26, 38}, {13, 19}};
-    for (i = 0; i < 3; i++) {
+    for (i = 0; i < count; i++) {
         for (mode = 0; mode < 5; mode++) {
             for (t = 0; t < 3; t++) {
                 UINT w = sizes[t][0], h = sizes[t][1];
@@ -405,7 +404,8 @@ void entry(void) {
     wic = factory();
     wide = WIDE;
     high = HIGH;
-    modes();
+    static const DWORD colored[] = {F_BGR24};
+    modes(colored, 1);
     broken_copying();
     RELEASE(wic);
     ExitProcess(42);

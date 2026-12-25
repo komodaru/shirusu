@@ -294,7 +294,7 @@ static void facts(void *made) {
     ended();
     fill(&format, 0, sizeof format);
     put("  format:");
-    told("format", CALL1(made, GET_PIXEL_FORMAT, &format));
+    told("format", CALL1(made, GET_FORMAT, &format));
     put(" ");
     put_hex(format.data1);
     put(":");
@@ -322,7 +322,7 @@ static void nulls(void *made) {
     told("size", CALL2(made, GET_SIZE, &w, NULL));
     ended();
     put("  null format:");
-    told("format", CALL1(made, GET_PIXEL_FORMAT, NULL));
+    told("format", CALL1(made, GET_FORMAT, NULL));
     ended();
     put("  null resolution:");
     told("resolution", CALL2(made, GET_RESOLUTION, x, NULL));

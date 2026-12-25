@@ -235,6 +235,13 @@ static DWORD size_calls, format_calls, wide2, high2, format2;
 static DWORD size_from, format_from;
 /* 0 でなければ、三度目からの形式。 */
 static DWORD format3;
+/* 0 でなければ、このインターフェイスを尋ねると、何も渡さず成功の答えを返す。 */
+static DWORD empty_iid;
+
+static HRESULT WINAPI empty_query(void *this, const GUID *iid, void **got) {
+    HRESULT hr = my_query(this, iid, got);
+    return empty_iid != 0 && iid->data1 == empty_iid ? 1 : hr;
+}
 
 /* 二度目からの大きさと形式が変わる源の方法。 */
 static HRESULT WINAPI changing_size(void *this, UINT *w, UINT *h) {
@@ -272,7 +279,7 @@ static HRESULT WINAPI changing_copy(void *this, const WICRECT *rect, UINT stride
     return hr;
 }
 
-static const void *const changing_table[] = {my_query, my_add, my_release, changing_size, changing_format, my_resolution, my_palette, changing_copy};
+static const void *const changing_table[] = {empty_query, my_add, my_release, changing_size, changing_format, my_resolution, my_palette, changing_copy};
 
 
 /* パレットを作って、答えと色の数と色の要約と源の参照の数を書く。 */
@@ -312,6 +319,7 @@ static void reset(DWORD format) {
     wide2 = high2 = format2 = size_calls = format_calls = 0;
     size_from = format_from = 2;
     format3 = 0;
+    empty_iid = 0;
 }
 
 static void started(const char *name, DWORD format) {
@@ -485,6 +493,50 @@ void entry(void) {
             fail_at = COLORED;
             skipped = 1;
             answer = k ? 1 : ODD;
+            made(16, 0);
+        }
+        /* 二度目だけ bgr24 と答える源 (変換器がそのまま通す)。 */
+        {
+            static const DWORD later[] = {F_GRAY8, F_IDX8, F_BGRA, F_CMYK};
+            for (k = 0; k < 4; k++) {
+                started("through", F_GRAY8);
+                put(" ");
+                put(formats[later[k]].name);
+                format2 = F_BGR24 + 1;
+                format3 = later[k] + 1;
+                made(16, 0);
+            }
+            for (k = 0; k < sizeof spans / sizeof *spans; k++) {
+                started("throughspan", F_GRAY8);
+                put(" ");
+                number(k);
+                format2 = F_BGR24 + 1;
+                wide = spans[k][0];
+                high = spans[k][1];
+                wide2 = spans[k][2];
+                high2 = spans[k][3];
+                if (wide2 == 0) {
+                    wide2 = 1;
+                    high2 = 0;
+                }
+                made(16, 0);
+            }
+            for (stage = SIZED; stage <= COPIED; stage++) {
+                started("throughfail", F_GRAY8);
+                put(" ");
+                number(stage);
+                format2 = F_BGR24 + 1;
+                fail_at = stage;
+                made(16, 0);
+            }
+        }
+        started("change", F_BGR24);
+        put(" cmyk");
+        format2 = F_CMYK + 1;
+        made(16, 0);
+        for (i = 0; i < 2; i++) {
+            started("empty", i ? F_GRAY8 : F_BGR24);
+            empty_iid = IID_CONVERTING.data1;
             made(16, 0);
         }
     }

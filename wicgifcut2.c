@@ -76,18 +76,15 @@ static void run(DWORD w, DWORD h, int laced, DWORD block, DWORD cut, int bytewis
 }
 
 void entry(void) {
-    static const DWORD shapes[][4] = {{8, 8, 0, 20}, {8, 8, 1, 20}, {8, 8, 0, 5}, {5, 12, 0, 20}, {16, 4, 0, 32}};
-    DWORD s, cut, first;
+    static const DWORD shapes[][3] = {{8, 8, 0}, {8, 8, 1}, {5, 12, 0}, {3, 20, 0}, {7, 16, 1}, {20, 5, 0}, {1, 40, 0}, {2, 30, 0}};
+    DWORD s, k;
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     wic = factory();
-    for (s = 0; s < 5; s++) {
-        build(shapes[s][0], shapes[s][1], (int)shapes[s][2], shapes[s][3]);
-        first = 792;
-        for (cut = first; cut <= len; cut += shapes[s][3] == 5 ? 1 : 3) {
-            run(shapes[s][0], shapes[s][1], (int)shapes[s][2], shapes[s][3], cut, 0);
+    for (s = 0; s < 8; s++) {
+        build(shapes[s][0], shapes[s][1], (int)shapes[s][2], 1);
+        for (k = 1; 792 + 2 * k + 1 < len - 2; k++) {
+            run(shapes[s][0], shapes[s][1], (int)shapes[s][2], 1, 792 + 2 * k + 1, 0);
         }
-        cut = first + 2 * (shapes[s][3] + 1) + 3;
-        run(shapes[s][0], shapes[s][1], (int)shapes[s][2], shapes[s][3], cut, 1);
     }
     RELEASE(wic);
     ExitProcess(42);

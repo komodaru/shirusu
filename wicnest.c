@@ -2,7 +2,6 @@
  * ゲストの作った源 (IWICBitmapSource) が断るか、変わった答えを返すときの、WIC の物の答えの測定。源の呼ばれた方法と引数を順に書き、
  * 作る・大きさと形式と解像度を聞く・パレットを写す・画素を写す、の答えを書く。
  */
-#define PART 1
 #include "wic.h"
 
 #define WIDE 13
@@ -19,6 +18,7 @@ typedef struct {
     const void *const *table;
 } FACE;
 static FACE source;
+static void *under;
 
 static void say(const char *name) {
     put(" ");
@@ -159,6 +159,7 @@ static void used(void *made, HRESULT hr) {
     number(refs);
     put("\r\n");
     if (made == NULL) {
+        RELEASE(under);
         return;
     }
     fill(&format, 0xcc, 16);
@@ -201,10 +202,14 @@ static void used(void *made, HRESULT hr) {
     RELEASE(made);
     put("   refs=");
     number(refs);
+    RELEASE(under);
+    put(" refs=");
+    number(refs);
     put("\r\n");
 }
 
-static void all(void) {
+static void *inner(DWORD kind);
+static void all(DWORD kind) {
     static const DWORD targets[] = {F_BGR24, F_GRAY8, F_BGRA, F_BGR565, F_IDX8};
     static const DWORD turns[] = {0, 1, 2};
     WICRECT part = {2, 3, 9, 13};
@@ -214,36 +219,38 @@ static void all(void) {
     CALL2(given, PALETTE_PREDEFINED, 7, 0);
 #define TRY(title, make)                                                                                                                                       \
     refs = 1;                                                                                                                                                  \
+    under = inner(kind);                                                                                                                                       \
     copies_left = 1;                                                                                                                                           \
     made = NULL;                                                                                                                                               \
     put(title);                                                                                                                                                \
     make
-    TRY(" scaler", (CALL1(wic, NEW_SCALER, &made), used(made, CALL4(made, INITIALIZE, &source, 7, 10, 1))));
-    TRY(" fant", (CALL1(wic, NEW_SCALER, &made), used(made, CALL4(made, INITIALIZE, &source, 7, 10, 3))));
+    TRY(" scaler", (CALL1(wic, NEW_SCALER, &made), used(made, CALL4(made, INITIALIZE, under, 7, 10, 1))));
+    TRY(" fant", (CALL1(wic, NEW_SCALER, &made), used(made, CALL4(made, INITIALIZE, under, 7, 10, 3))));
     for (i = 0; i < 3; i++) {
-        TRY(" turn", (number(turns[i]), CALL1(wic, NEW_FLIP, &made), used(made, CALL2(made, INITIALIZE, &source, turns[i]))));
+        TRY(" turn", (number(turns[i]), CALL1(wic, NEW_FLIP, &made), used(made, CALL2(made, INITIALIZE, under, turns[i]))));
     }
-    TRY(" clipper", (CALL1(wic, NEW_CLIPPER, &made), used(made, CALL2(made, INITIALIZE, &source, &part))));
+    TRY(" clipper", (CALL1(wic, NEW_CLIPPER, &made), used(made, CALL2(made, INITIALIZE, under, &part))));
     for (i = 0; i < 5; i++) {
-        TRY(" converter:", (put(formats[targets[i]].name), CALL1(wic, NEW_CONVERTER, &made), used(made, CALL7(made, INITIALIZE, &source, &formats[targets[i]].guid, 0, targets[i] == F_IDX8 ? given : NULL, 0, 0, 0))));
+        TRY(" converter:", (put(formats[targets[i]].name), CALL1(wic, NEW_CONVERTER, &made), used(made, CALL7(made, INITIALIZE, under, &formats[targets[i]].guid, 0, targets[i] == F_IDX8 ? given : NULL, 0, 0, 0))));
     }
     for (i = 0; i < 3; i++) {
         HRESULT hr;
-        TRY(" bitmap", (number(i), hr = CALL3(wic, NEW_BITMAP_SOURCE, &source, i, &made), used(made, hr)));
+        TRY(" bitmap", (number(i), hr = CALL3(wic, NEW_BITMAP_SOURCE, under, i, &made), used(made, hr)));
     }
     {
         HRESULT hr;
-        TRY(" rect", (hr = CALL6(wic, NEW_BITMAP_RECT, &source, 1, 2, 5, 6, &made), used(made, hr)));
+        TRY(" rect", (hr = CALL6(wic, NEW_BITMAP_RECT, under, 1, 2, 5, 6, &made), used(made, hr)));
     }
     for (i = 0; i < 2; i++) {
         void *palette = NULL;
         DWORD count = FILLED;
         CALL1(wic, NEW_PALETTE, &palette);
         refs = 1;
-        copies_left = 1;
+        put(" ");
+        under = inner(kind);
         put(" optimal");
         number(i);
-        told("made", CALL3(palette, PALETTE_BITMAP, &source, 16, i));
+        told("made", CALL3(palette, PALETTE_BITMAP, under, 16, i));
         CALL1(palette, PALETTE_COUNT, &count);
         put(" ");
         put_hex(count);
@@ -252,55 +259,66 @@ static void all(void) {
         put("\r\n");
         SetLastError(MARK);
         RELEASE(palette);
+        RELEASE(under);
     }
     RELEASE(given);
 }
 
+static const char *const inner_names[] = {"scaler", "fant", "turn0", "turn1", "turn2", "clipper", "same", "bgr24", "dithered", "bitmap0", "bitmap1"};
+
+static void *inner(DWORD kind) {
+    WICRECT part = {1, 1, 11, 17};
+    void *made = NULL, *given = NULL;
+    HRESULT hr = 0;
+    switch (kind) {
+    case 0:
+    case 1:
+        CALL1(wic, NEW_SCALER, &made);
+        hr = CALL4(made, INITIALIZE, &source, 12, 18, kind ? 3 : 1);
+        break;
+    case 2:
+    case 3:
+    case 4:
+        CALL1(wic, NEW_FLIP, &made);
+        hr = CALL2(made, INITIALIZE, &source, kind - 2);
+        break;
+    case 5:
+        CALL1(wic, NEW_CLIPPER, &made);
+        hr = CALL2(made, INITIALIZE, &source, &part);
+        break;
+    case 6:
+    case 7:
+        CALL1(wic, NEW_CONVERTER, &made);
+        hr = CALL7(made, INITIALIZE, &source, &formats[kind == 6 ? F_GRAY8 : F_BGR24].guid, 0, NULL, 0, 0, 0);
+        break;
+    case 8:
+        CALL1(wic, NEW_CONVERTER, &made);
+        CALL1(wic, NEW_PALETTE, &given);
+        CALL2(given, PALETTE_PREDEFINED, 3, 0);
+        hr = CALL7(made, INITIALIZE, &source, &formats[F_IDX8].guid, 8, given, 0, 0, 0);
+        RELEASE(given);
+        break;
+    default:
+        hr = CALL3(wic, NEW_BITMAP_SOURCE, &source, kind - 9, &made);
+    }
+    told("inner", hr);
+    return made;
+}
+
 void entry(void) {
-    static const DWORD kinds[] = {F_GRAY8, F_BGR24, F_IDX4};
-    static const DWORD odd[][2] = {{0, 0}, {0, 5}, {1, 1}, {0x7fffffff, 1}, {0x80000000u, 1}, {1, 0x80000000u}};
     DWORD i;
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     source.table = source_table;
     wic = factory();
     wide = WIDE;
     high = HIGH;
-#if PART == 0
-    for (i = 0; i < 3; i++) {
-        format_at = kinds[i];
-        for (colorful = 0; colorful < 2; colorful++) {
-            put(formats[format_at].name);
-            put(colorful ? " colorful\r\n" : " colorless\r\n");
-            all();
-        }
-    }
-#elif PART == 1
     format_at = F_GRAY8;
-    for (fail_at = QUERIED; fail_at <= COPIED; fail_at++) {
-        format_at = fail_at == COLORED ? F_IDX4 : F_GRAY8;
-        for (i = 0; i < (fail_at == QUERIED ? 1u : 2u); i++) {
-            answer = i ? 1 : ODD;
-            put("fail ");
-            number(fail_at);
-            put(" ");
-            put_hex(answer);
-            put("\r\n");
-            all();
-        }
-    }
-#else
-    format_at = F_GRAY8;
-    for (i = 0; i < sizeof odd / sizeof *odd; i++) {
-        wide = odd[i][0];
-        high = odd[i][1];
-        put("odd ");
-        put_hex(wide);
-        put(" ");
-        put_hex(high);
+    for (i = 0; i < 11; i++) {
+        put("under ");
+        put(inner_names[i]);
         put("\r\n");
-        all();
+        all(i);
     }
-#endif
     RELEASE(wic);
     ExitProcess(42);
 }

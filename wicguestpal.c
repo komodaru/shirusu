@@ -307,6 +307,10 @@ void entry(void) {
     for (stage = QUERIED; stage <= COPIED; stage++) {
         for (i = 0; i < 4; i++) {
             for (k = 0; k < 2; k++) {
+                /* 尋ねたインターフェイスを渡さずに成功の答えを返す源では、Windows は落ちる。 */
+                if (stage == QUERIED && k) {
+                    continue;
+                }
                 started("fail", kinds[i]);
                 put(" ");
                 number(stage);

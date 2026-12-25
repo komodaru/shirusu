@@ -158,7 +158,7 @@ static void told(const char *name, HRESULT hr) {
     put_hex((DWORD)hr);
 }
 
-static void line(void) {
+static void ended(void) {
     put("\r\n");
 }
 
@@ -176,13 +176,13 @@ static void copied(void *made, const WICRECT *rect, UINT stride, UINT size) {
     put(" ");
     told("copy", CALL4(made, COPY_PIXELS, rect, stride, size, pixels));
     hashed();
-    line();
+    ended();
 }
 
 static void refed(void) {
     put(" refs=");
     number(refs);
-    line();
+    ended();
 }
 
 static void freed(void *made) {
@@ -212,7 +212,7 @@ static void asked(void *made, void *palette) {
     put_hex(dpi[1]);
     put_hex(dpi[3]);
     told("palette", CALL1(made, COPY_PALETTE, palette));
-    line();
+    ended();
 }
 
 static void refused(void *made) {
@@ -225,7 +225,7 @@ static void refused(void *made) {
     told("resolution null", CALL2(made, GET_RESOLUTION, NULL, dpi));
     told("resolution null", CALL2(made, GET_RESOLUTION, dpi, NULL));
     told("palette null", CALL1(made, COPY_PALETTE, NULL));
-    line();
+    ended();
 }
 
 static const DWORD options[] = {0, 1, 2, 3, 8, 16, 9, 11};
@@ -295,7 +295,7 @@ void entry(void) {
             put("args clip");
             made = clipped(&part, &hr);
         }
-        line();
+        ended();
         for (k = 0; k < sizeof rects / sizeof *rects; k++) {
             copied(made, &rects[k], 100, 1024);
         }
@@ -306,7 +306,7 @@ void entry(void) {
         copied(made, &rects[0], 0x7fffffff, 0xffffffffu);
         put(" ");
         told("null out", CALL4(made, COPY_PIXELS, &rects[0], 100, 1024, NULL));
-        line();
+        ended();
         refused(made);
         copied(made, &rects[0], 100, 1024);
         freed(made);
@@ -319,12 +319,12 @@ void entry(void) {
         refs = 1;
         put(j == 2 ? "palette clip" : "palette turn");
         made = j == 2 ? clipped(&part, &hr) : turned(j, &hr);
-        line();
+        ended();
         asked(made, palette);
         CALL1(palette, PALETTE_COUNT, &count);
         put(" colors ");
         number(count);
-        line();
+        ended();
         fail_at = RESOLVED;
         answer = ODD;
         asked(made, palette);
@@ -373,7 +373,7 @@ void entry(void) {
             say("");
             number(k);
             made = turned(options[tried[j]], &hr);
-            line();
+            ended();
             fail_at = k == 3 ? SIZED : COPIED;
             copies_left = k;
             answer = k == 2 ? 1 : ODD;
@@ -388,7 +388,7 @@ void entry(void) {
         put("shrunk");
         say(option_names[j]);
         made = turned(options[j], &hr);
-        line();
+        ended();
         wide = 9;
         high = 11;
         copied(made, &rects[0], 100, 1024);

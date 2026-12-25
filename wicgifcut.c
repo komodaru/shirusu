@@ -2,7 +2,7 @@
 #include "wic.h"
 
 static void *wic;
-static unsigned char made[2000], out[1024];
+static unsigned char made[2000], shown[1024];
 static DWORD len;
 
 static void add(unsigned char b) { made[len++] = b; }
@@ -52,18 +52,18 @@ static void run(DWORD w, DWORD h, int laced, DWORD block, DWORD cut, int bytewis
     if (hr >= 0 && decoder != NULL) {
         hr = CALL2(decoder, DECODER_FRAME, 0, &frame);
         if (hr >= 0) {
-            fill(out, 0xcc, sizeof out);
+            fill(shown, 0xcc, sizeof shown);
             if (bytewise) {
                 for (y = 0; y < h; y++) {
-                    INT32 rect[4] = {0, (INT32)y, (INT32)w, 1};
-                    hr = CALL4(frame, COPY_PIXELS, rect, w, w, out + y * w);
+                    int rect[4] = {0, (INT32)y, (INT32)w, 1};
+                    hr = CALL4(frame, COPY_PIXELS, rect, w, w, shown + y * w);
                     if (hr < 0) show("  row", hr);
                 }
             } else {
                 hr = CALL4(frame, COPY_PIXELS, NULL, w, w * h, out);
                 show("  copy", hr);
             }
-            for (y = 0; y < h; y++) bytes("  ", out + y * w, w);
+            for (y = 0; y < h; y++) bytes("  ", shown + y * w, w);
             RELEASE(frame);
         } else {
             show("  frame", hr);

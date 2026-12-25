@@ -112,7 +112,7 @@ static HRESULT WINAPI my_copy(void *this, const WICRECT *rect, UINT stride, UINT
     number(stride);
     put(",");
     number(size);
-    for (row = 0; stride < 0x10000 && row < (DWORD)rect->h && (DWORD)rect->w < 0x10000 && (DWORD)rect->h < 0x10000; row++) {
+    for (row = 0; to != NULL && stride < 0x10000 && row < (DWORD)rect->h && (DWORD)rect->w < 0x10000 && (DWORD)rect->h < 0x10000; row++) {
         for (i = 0; i < ((DWORD)rect->w * bits + 7) / 8; i++) {
             to[row * stride + i] = (unsigned char)(((DWORD)rect->x * bits / 8 + i) * 7 + ((DWORD)rect->y + row) * 13);
         }

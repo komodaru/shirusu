@@ -247,7 +247,19 @@ static HRESULT WINAPI changing_format(void *this, GUID *format) {
     return hr;
 }
 
-static const void *const changing_table[] = {my_query, my_add, my_release, changing_size, changing_format, my_resolution, my_palette, my_copy};
+/* 画素は二度目に答えた形式の幅で書く (書かない所は記録できる値にならない)。 */
+static HRESULT WINAPI changing_copy(void *this, const WICRECT *rect, UINT stride, UINT size, unsigned char *to) {
+    DWORD first = format_at;
+    HRESULT hr;
+    if (format2) {
+        format_at = format2 - 1;
+    }
+    hr = my_copy(this, rect, stride, size, to);
+    format_at = first;
+    return hr;
+}
+
+static const void *const changing_table[] = {my_query, my_add, my_release, changing_size, changing_format, my_resolution, my_palette, changing_copy};
 
 static void reset(DWORD format) {
     format_at = format;

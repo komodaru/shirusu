@@ -233,6 +233,8 @@ static inline void *clipped(const WICRECT *rect, HRESULT *hr) {
 static DWORD size_calls, format_calls, wide2, high2, format2;
 /* 大きさと形式が変わるのは何度目の呼び出しからか。 */
 static DWORD size_from, format_from;
+/* 0 でなければ、三度目からの形式。 */
+static DWORD format3;
 
 /* 二度目からの大きさと形式が変わる源の方法。 */
 static HRESULT WINAPI changing_size(void *this, UINT *w, UINT *h) {
@@ -249,6 +251,9 @@ static HRESULT WINAPI changing_format(void *this, GUID *format) {
     if (++format_calls >= format_from && format2) {
         *format = formats[format2 - 1].guid;
     }
+    if (format_calls >= 3 && format3) {
+        *format = formats[format3 - 1].guid;
+    }
     return hr;
 }
 
@@ -256,8 +261,11 @@ static HRESULT WINAPI changing_format(void *this, GUID *format) {
 static HRESULT WINAPI changing_copy(void *this, const WICRECT *rect, UINT stride, UINT size, unsigned char *to) {
     DWORD first = format_at;
     HRESULT hr;
-    if (format2) {
+    if (format2 && format_calls >= format_from) {
         format_at = format2 - 1;
+    }
+    if (format3 && format_calls >= 3) {
+        format_at = format3 - 1;
     }
     hr = my_copy(this, rect, stride, size, to);
     format_at = first;
@@ -303,6 +311,7 @@ static void reset(DWORD format) {
     refs = 1;
     wide2 = high2 = format2 = size_calls = format_calls = 0;
     size_from = format_from = 2;
+    format3 = 0;
 }
 
 static void started(const char *name, DWORD format) {
@@ -422,23 +431,34 @@ void entry(void) {
         static const DWORD firsts[] = {F_GRAY8, F_BGR24, F_IDX8, F_CMYK};
         static const DWORD thirds[] = {F_GRAY8, F_BGR24, F_IDX8, F_CMYK, F_BGRA};
         static const DWORD spans[][4] = {{13, 19, 0x7fffffffu, 1}, {0x7fffffffu, 1, 13, 19}, {13, 19, 0, 0}, {13, 19, 20, 19}, {13, 19, 13, 18}};
-        DWORD n;
-        for (n = 3; n <= 4; n++) {
-            for (i = 0; i < 4; i++) {
-                for (k = 0; k < 5; k++) {
-                    if (firsts[i] == thirds[k]) {
-                        continue;
-                    }
-                    started("later", firsts[i]);
-                    put(" ");
-                    number(n);
-                    put(" ");
-                    put(formats[thirds[k]].name);
-                    format2 = thirds[k] + 1;
-                    format_from = n;
-                    made(16, 0);
+        /* 三度目の形式だけが違う。 */
+        for (i = 0; i < 4; i++) {
+            for (k = 0; k < 5; k++) {
+                if (firsts[i] == thirds[k]) {
+                    continue;
                 }
+                started("later", firsts[i]);
+                put(" ");
+                put(formats[thirds[k]].name);
+                format2 = thirds[k] + 1;
+                format_from = 3;
+                made(16, 0);
             }
+        }
+        for (k = 0; k < FORMATS; k++) {
+            started("cmyks", F_CMYK);
+            put(" ");
+            put(formats[k].name);
+            format2 = k + 1;
+            format_from = 3;
+            made(16, 0);
+        }
+        /* 二度目が索引で三度目が違う。 */
+        for (k = 0; k < 2; k++) {
+            started("indexed", k ? F_GRAY8 : F_BGR24);
+            format2 = F_IDX8 + 1;
+            format3 = F_GRAY8 + 1;
+            made(16, 0);
         }
         for (k = 0; k < sizeof spans / sizeof *spans; k++) {
             for (i = 0; i < 2; i++) {

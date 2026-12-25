@@ -259,65 +259,29 @@ static void start(DWORD format) {
 }
 
 void entry(void) {
-    static const DWORD kinds[] = {F_GRAY8, F_IDX4};
-    static const DWORD stages[] = {QUERIED, SIZED, FORMATTED, RESOLVED, COLORED, COPIED};
-    DWORD i, option, k, step;
+    DWORD k;
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     source.table = source_table;
     wic = factory();
-    for (i = 0; i < 2; i++) for (option = 0; option < 2; option++) {
-        void *made, *palette = NULL, *other = NULL;
-        DWORD w = 0, h = 0, x[2] = {0, 0}, y[2] = {0, 0};
-        start(kinds[i]);
-        put("getters"); made = lazy(option);
-        told("size", CALL2(made, GET_SIZE, &w, &h)); said("w", w); said("h", h);
-        told("resolution", CALL2(made, GET_RESOLUTION, x, y)); put(" "); put_hex(x[1]); put(" "); put_hex(y[1]);
-        told("size-null", CALL2(made, GET_SIZE, NULL, &h));
-        CALL1(wic, NEW_PALETTE, &palette);
-        told("palette", CALL1(made, COPY_PALETTE, palette));
+    for (k = 0; k < 10; k++) {
+        void *made, *lock = NULL;
+        WICRECT full = {0, 0, WIDE, HIGH};
+        start(F_GRAY8);
+        put("null"); said("kind", k); made = lazy(1);
+        if (k == 0) told("copy", CALL4(made, COPY_PIXELS, &full, 100, 4096, NULL));
+        if (k == 1) told("lock", CALL3(made, LOCK, &full, 1, NULL));
+        if (k == 2) told("lock", CALL3(made, LOCK, &full, 0, &lock));
+        if (k == 3) told("palette", CALL1(made, COPY_PALETTE, NULL));
+        if (k == 4) told("set", CALL1(made, SET_PALETTE, NULL));
+        if (k == 5) told("format", CALL1(made, 4, NULL));
+        if (k == 6) { void *other = NULL; told("again1", CALL3(wic, NEW_BITMAP_SOURCE, made, 1, &other)); said("same", other == made); if (other) RELEASE(other); }
+        if (k == 7) { void *other = NULL; told("again2", CALL3(wic, NEW_BITMAP_SOURCE, made, 2, &other)); said("same", other == made); if (other) RELEASE(other); }
+        if (k == 8) { fail_at = FORMATTED; { GUID g; told("format", CALL1(made, 4, &g)); } }
+        if (k == 9) { RELEASE(made); made = NULL; fail_at = FORMATTED; told("made", CALL3(wic, NEW_BITMAP_SOURCE, &source, 1, &made)); }
         said("refs", refs);
         ended();
-        use(made);
-        use(made);
-        put("after"); told("size", CALL2(made, GET_SIZE, &w, &h)); told("resolution", CALL2(made, GET_RESOLUTION, x, y)); told("palette", CALL1(made, COPY_PALETTE, palette)); said("refs", refs); ended();
-        RELEASE(palette); RELEASE(made); put(" freed"); said("refs", refs); ended();
-        /* 写す矩形の外は、写す前に断るか */
-        start(kinds[i]);
-        put("outside"); made = lazy(option);
-        { WICRECT far = {100, 0, 1, 1}; copied(made, &far, 100, 4096); }
-        copied(made, NULL, 100, 4096);
-        { WICRECT full = {0, 0, WIDE, HIGH}; copied(made, &full, 1, 4096); copied(made, &full, 100, 1); }
-        RELEASE(made); put(" freed"); said("refs", refs); ended();
-        for (step = 0; step < 6; step++) {
-            start(kinds[i]);
-            put("fail"); said("stage", stages[step]); made = lazy(option);
-            ended();
-            fail_at = stages[step];
-            use(made);
-            fail_at = NEVER;
-            use(made);
-            use(made);
-            RELEASE(made); put(" freed"); said("refs", refs); ended();
-        }
-        for (k = 0; k < 3; k++) {
-            start(kinds[i]);
-            put("over"); said("kind", k); made = lazy(option);
-            if (k == 0) {
-                CALL1(wic, NEW_CONVERTER, &other);
-                told("init", CALL7(other, 8, made, &formats[F_BGR24].guid, 0, NULL, 0, 0, 0));
-            } else if (k == 1) {
-                CALL1(wic, NEW_SCALER, &other);
-                told("init", CALL4(other, 8, made, 7, 5, 0));
-            } else {
-                CALL1(wic, NEW_CLIPPER, &other);
-                { WICRECT cut = {1, 2, 4, 3}; told("init", CALL2(other, 8, made, &cut)); }
-            }
-            said("refs", refs);
-            ended();
-            use(other);
-            use(other);
-            RELEASE(other); RELEASE(made); put(" freed"); said("refs", refs); ended();
-        }
+        if (made) { fail_at = NEVER; copied(made, &full, 100, 4096); RELEASE(made); }
+        put(" freed"); said("refs", refs); ended();
     }
     RELEASE(wic);
     ExitProcess(42);

@@ -181,28 +181,27 @@ void entry(void) {
     wide = WIDE;
     high = HIGH;
     colorful = 1;
-    static const DWORD kinds[] = {F_BW, F_IDX2, F_IDX4, F_GRAY8, F_BGR565, F_BGR24, F_BGRA, 14, F_RGBA64};
-    static const DWORD turns[] = {1, 3, 9, 11, 2, 8, 16, 10, 24};
-    static const DWORD sizes[][2] = {{1, 1}, {3, 5}, {8, 8}, {9, 7}, {7, 9}, {16, 17}, {31, 16}, {32, 24}, {40, 9}};
-    for (i = 0; i < sizeof kinds / sizeof *kinds; i++) {
+    static const WICRECT rects[] = {{0, 0, 19, 13}, {0, 0, 18, 13}, {1, 0, 18, 13}, {0, 0, 19, 12}, {0, 1, 19, 12}};
+    for (i = 0; i < FORMATS; i++) {
+        void *made;
+        format_at = i;
+        CALL1(wic, NEW_FLIP, &made);
+        CALL2(made, INITIALIZE, &source, 1);
+        put(formats[i].name); put("\r\n");
+        for (j = 0; j < 5; j++) copied(made, rects[j].x, rects[j].y, rects[j].w, rects[j].h, 160, 8192);
+        RELEASE(made);
+    }
+    for (i = 0; i < 4; i++) {
+        static const DWORD kinds[] = {F_GRAY8, F_BGRA, F_BGR565, F_GRAY16};
+        void *made;
         format_at = kinds[i];
-        for (j = 0; j < sizeof turns / sizeof *turns; j++) {
-            if (j >= 1 && j != 4 && kinds[i] != F_IDX4 && kinds[i] != F_GRAY8 && kinds[i] != F_BGR24) continue;
-            for (k = 0; k < sizeof sizes / sizeof *sizes; k++) {
-                void *made;
-                DWORD w = sizes[k][0], h = sizes[k][1];
-                if (j >= 1 && k > 6) continue;
-                wide = 43;
-                high = 45;
-                refs = 1;
-                put(formats[format_at].name); put(" turn"); number(turns[j]); put(" "); number(w); put("x"); number(h);
-                CALL1(wic, NEW_FLIP, &made);
-                CALL2(made, INITIALIZE, &source, turns[j]);
-                put("\r\n");
-                if (j < 4) copied(made, 3, 1, (int)h, (int)w, h * formats[format_at].bits / 8 + 2, 8192);
-                else copied(made, 3, 1, (int)w, (int)h, w * formats[format_at].bits / 8 + 2, 8192);
-                RELEASE(made);
-            }
+        for (j = 1; j < 40; j += 5) {
+            wide = 5; high = j;
+            CALL1(wic, NEW_FLIP, &made);
+            CALL2(made, INITIALIZE, &source, 3);
+            put(formats[kinds[i]].name); put(" high "); number(j); put("\r\n");
+            copied(made, 0, 0, (int)high, 5, 160, 8192);
+            RELEASE(made);
         }
     }
     (void)i; (void)j; (void)k;

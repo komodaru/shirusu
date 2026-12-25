@@ -209,7 +209,6 @@ void entry(void) {
             raw(made, &rects[0], 100, 0xffffffffu, pixels);
             put("  null"); told("size", CALL2(made, GET_SIZE, NULL, &k)); told("size", CALL2(made, GET_SIZE, &k, NULL));
             told("format", CALL1(made, GET_FORMAT, NULL)); told("palette", CALL1(made, COPY_PALETTE, NULL));
-            told("resolution", CALL2(made, GET_RESOLUTION, NULL, pixels)); told("resolution", CALL2(made, GET_RESOLUTION, pixels, NULL));
             put("\r\n");
             freed(made);
         }

@@ -227,6 +227,41 @@ static inline void *clipped(const WICRECT *rect, HRESULT *hr) {
     return made;
 }
 
+static DWORD size_calls, format_calls, wide2, high2, format2;
+
+/* 二度目からの大きさと形式が変わる源の方法。 */
+static HRESULT WINAPI changing_size(void *this, UINT *w, UINT *h) {
+    HRESULT hr = my_size(this, w, h);
+    if (++size_calls > 1 && wide2) {
+        *w = wide2;
+        *h = high2;
+    }
+    return hr;
+}
+
+static HRESULT WINAPI changing_format(void *this, GUID *format) {
+    HRESULT hr = my_format(this, format);
+    if (++format_calls > 1 && format2) {
+        *format = formats[format2 - 1].guid;
+    }
+    return hr;
+}
+
+/* 画素は二度目に答えた形式の幅で書く (書かない所は記録できる値にならない)。 */
+static HRESULT WINAPI changing_copy(void *this, const WICRECT *rect, UINT stride, UINT size, unsigned char *to) {
+    DWORD first = format_at;
+    HRESULT hr;
+    if (format2) {
+        format_at = format2 - 1;
+    }
+    hr = my_copy(this, rect, stride, size, to);
+    format_at = first;
+    return hr;
+}
+
+static const void *const changing_table[] = {my_query, my_add, my_release, changing_size, changing_format, my_resolution, my_palette, changing_copy};
+
+
 /* パレットを作って、答えと色の数と色の要約と源の参照の数を書く。 */
 static void made(DWORD count, int transparent) {
     void *palette = NULL;
@@ -261,6 +296,7 @@ static void reset(DWORD format) {
     wide = WIDE;
     high = HIGH;
     refs = 1;
+    wide2 = high2 = format2 = size_calls = format_calls = 0;
 }
 
 static void started(const char *name, DWORD format) {
@@ -276,7 +312,7 @@ void entry(void) {
     static const DWORD odd[][2] = {{0, 0}, {0, 5}, {5, 0}, {1, 1}, {0x7fffffff, 1}, {0x80000000u, 1}, {1, 0x80000000u}};
     DWORD i, k, stage;
     out = GetStdHandle(STD_OUTPUT_HANDLE);
-    source.table = source_table;
+    source.table = changing_table;
     wic = factory();
     for (i = 0; i < FORMATS; i++) {
         started("format", i);
@@ -316,6 +352,8 @@ void entry(void) {
                 number(stage);
                 fail_at = stage;
                 answer = k ? 1 : ODD;
+                /* 成功の答えの写しは画素を書く (書かなければ残っていた値が色になる)。 */
+                wrote = k;
                 made(16, 0);
             }
         }
@@ -336,6 +374,43 @@ void entry(void) {
         fail_at = COPIED;
         copies_left = 2;
         made(16, 0);
+    }
+    {
+        static const DWORD pairs[][2] = {{F_GRAY8, F_BGR24}, {F_BGR24, F_GRAY8}, {F_GRAY8, F_IDX8}, {F_IDX8, F_GRAY8}, {F_BGR24, F_IDX8}, {F_IDX8, F_BGR24},
+            {F_GRAY8, F_CMYK}, {F_CMYK, F_GRAY8}, {F_BGR24, F_BGRA}, {F_BGRA, F_BGR24}};
+        static const DWORD sizes[][4] = {{13, 19, 5, 4}, {5, 4, 13, 19}, {13, 19, 0, 0}, {0, 0, 5, 4}};
+        for (k = 0; k < sizeof pairs / sizeof *pairs; k++) {
+            started("change", pairs[k][0]);
+            put(" ");
+            put(formats[pairs[k][1]].name);
+            format2 = pairs[k][1] + 1;
+            made(16, 0);
+        }
+        for (k = 0; k < sizeof sizes / sizeof *sizes; k++) {
+            for (i = 0; i < 2; i++) {
+                started("resize", kinds[i]);
+                put(" ");
+                number(sizes[k][0]);
+                put(" ");
+                number(sizes[k][2]);
+                wide = sizes[k][0];
+                high = sizes[k][1];
+                wide2 = sizes[k][2];
+                high2 = sizes[k][3];
+                if (wide2 == 0) {
+                    wide2 = 1;
+                    high2 = 0;
+                }
+                made(16, 0);
+            }
+        }
+        for (stage = SIZED; stage <= COPIED; stage++) {
+            started("cmyk", F_CMYK);
+            put(" ");
+            number(stage);
+            fail_at = stage;
+            made(16, 0);
+        }
     }
     RELEASE(wic);
     ExitProcess(42);

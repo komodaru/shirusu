@@ -342,7 +342,8 @@ void entry(void) {
     /* 初期化の途中の失敗。 */
     format_at = F_GRAY8;
     for (i = 0; i < 3; i++) {
-        for (j = 0; j < 2; j++) {
+        /* QueryInterface の成功はポインタを書くことなので、尋ねを断る所は失敗の答えだけ。 */
+        for (j = 0; j < (stages[i] == QUERIED ? 1u : 2u); j++) {
             fail_at = stages[i];
             answer = answers[j];
             for (k = 0; k < 3; k++) {

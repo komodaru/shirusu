@@ -259,15 +259,16 @@ void entry(void) {
     for (k = 0; k < 64; k++) data[k] = (unsigned char)(0x12 + k * 0x22 + k / 7);
     for (i = 0; i < 3; i++) {
         format_at = kinds[i];
-        for (w = 1; w <= 24; w++) {
+        for (w = 1; w <= 12; w++) {
             void *bitmap = NULL, *made = NULL;
             GUID g = formats[format_at].guid;
-            HRESULT hr = CALL7(wic, 20, w, 2, &g, 16, 32, data, &bitmap);
-            for (o = 8; o <= 10; o += 2) {
+            HRESULT hr = CALL7(wic, 20, w + 3, 2, &g, 16, 32, data, &bitmap);
+            for (o = 0; o < 3; o++) {
                 WICRECT rect;
-                rect.x = 0; rect.y = 0; rect.w = (int)w; rect.h = 2;
+                rect.x = o == 2 ? 0 : 1;
+                if (o == 1) rect.x = 0; rect.y = 0; rect.w = (int)w; rect.h = 2;
                 CALL1(wic, NEW_FLIP, &made);
-                CALL2(made, INITIALIZE, bitmap, o == 10 ? 2 : 8);
+                CALL2(made, INITIALIZE, bitmap, o == 0 ? 8 : 16);
                 fill(pixels, 0xcc, sizeof pixels);
                 put(formats[format_at].name);
                 say("w=");

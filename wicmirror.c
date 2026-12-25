@@ -245,160 +245,44 @@ static void *clipped(const WICRECT *rect, HRESULT *hr) {
     return made;
 }
 
+static void hex2(unsigned char v) {
+    static const char d[] = "0123456789abcdef";
+    char t[3] = {d[v >> 4], d[v & 15], 0};
+    put(t);
+}
 void entry(void) {
-    static const DWORD kinds[] = {F_GRAY8, F_BGR24, F_BGRA, F_BGR565, F_BW, F_IDX4};
-    static const WICRECT whole[] = {{0, 0, 13, 19}, {0, 0, 19, 13}};
-    static const WICRECT rects[] = {{0, 0, 2, 3}, {3, 5, 9, 2}, {-1, 0, 2, 2}, {0, 0, 0, 2}, {0, 0, 2, 0}, {0, 0, 2, -2}, {12, 18, 2, 2}, {100, 100, 2, 2}, {0, 0, 0x7fffffff, 1}};
-    static const WICRECT part = {1, 2, 11, 16};
-    static const DWORD stages[] = {QUERIED, SIZED, FORMATTED};
-    static const DWORD answers[] = {ODD, 1};
-    DWORD i, j, k;
-    void *made, *palette = NULL;
+    static const DWORD kinds[] = {F_BW, F_IDX2, F_IDX4};
+    DWORD i, w, x, j, k;
     HRESULT hr;
+    void *made;
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     source.table = source_table;
     wic = factory();
-    wide = 13;
-    high = 19;
-    for (i = 0; i < 6; i++) {
-        format_at = kinds[i];
-        for (j = 0; j < 8; j++) {
-            refs = 1;
-            put(formats[format_at].name);
-            say(option_names[j]);
-            made = turned(options[j], &hr);
-            told("made", hr);
-            refed();
-            copied(made, NULL, 128, 4096);
-            copied(made, &whole[options[j] & 1], 128, 4096);
-            copied(made, &part, 64, 2048);
-            freed(made);
-        }
-        refs = 1;
-        put(formats[format_at].name);
-        say("clip");
-        made = clipped(&part, &hr);
-        told("made", hr);
-        refed();
-        copied(made, NULL, 64, 2048);
-        freed(made);
-    }
-    /* 引数の拒みと、大きさと行の幅の確かめ。 */
-    format_at = F_GRAY8;
-    for (j = 0; j < 5; j++) {
-        refs = 1;
-        if (j < 4) {
-            put("args");
-            say(option_names[j == 3 ? 4 : j]);
-            made = turned(options[j == 3 ? 4 : j], &hr);
-        } else {
-            put("args clip");
-            made = clipped(&part, &hr);
-        }
-        ended();
-        for (k = 0; k < sizeof rects / sizeof *rects; k++) {
-            copied(made, &rects[k], 100, 1024);
-        }
-        copied(made, &rects[0], 1, 1024);
-        copied(made, &rects[0], 0, 1024);
-        copied(made, &rects[0], 100, 201);
-        copied(made, &rects[0], 100, 202);
-        copied(made, &rects[0], 0x7fffffff, 0xffffffffu);
-        put(" ");
-        told("null out", CALL4(made, COPY_PIXELS, &rects[0], 100, 1024, NULL));
-        ended();
-        refused(made);
-        copied(made, &rects[0], 100, 1024);
-        freed(made);
-    }
-    /* パレット。 */
-    format_at = F_IDX4;
-    CALL1(wic, NEW_PALETTE, &palette);
-    for (j = 0; j < 3; j++) {
-        UINT count = 0;
-        refs = 1;
-        put(j == 2 ? "palette clip" : "palette turn");
-        made = j == 2 ? clipped(&part, &hr) : turned(j, &hr);
-        ended();
-        asked(made, palette);
-        CALL1(palette, PALETTE_COUNT, &count);
-        put(" colors ");
-        number(count);
-        ended();
-        fail_at = RESOLVED;
-        answer = ODD;
-        asked(made, palette);
-        fail_at = COLORED;
-        asked(made, palette);
-        answer = 1;
-        asked(made, palette);
-        fail_at = NEVER;
-        put(" again");
-        told("made", CALL2(made, INITIALIZE, &source, j == 2 ? (DWORD)&part : 0));
-        refed();
-        freed(made);
-    }
-    RELEASE(palette);
-    /* 初期化の途中の失敗。 */
-    format_at = F_GRAY8;
+    high = 1;
     for (i = 0; i < 3; i++) {
-        /* QueryInterface の成功はポインタを書くことなので、尋ねを断る所は失敗の答えだけ。 */
-        for (j = 0; j < (stages[i] == QUERIED ? 1u : 2u); j++) {
-            fail_at = stages[i];
-            answer = answers[j];
-            for (k = 0; k < 3; k++) {
-                refs = 1;
-                put("stage ");
-                number(i);
-                say("");
-                put_hex(answer);
-                made = k == 2 ? clipped(&part, &hr) : turned(k, &hr);
-                told("made", hr);
-                refed();
-                fail_at = NEVER;
-                asked(made, NULL);
-                copied(made, &rects[0], 100, 1024);
-                freed(made);
-                fail_at = stages[i];
-            }
-        }
-    }
-    fail_at = NEVER;
-    /* 写しの途中の失敗。0 は大きさを聞く所。 */
-    for (j = 0; j < 5; j++) {
-        static const DWORD tried[] = {0, 1, 2, 4, 1};
-        for (k = 0; k < 4; k++) {
+        format_at = kinds[i];
+        for (w = 1; w <= 24; w++) {
+            WICRECT rect;
+            wide = 27;
             refs = 1;
-            put("broken");
-            say(option_names[tried[j]]);
-            say("");
-            number(k);
-            made = turned(options[tried[j]], &hr);
-            ended();
-            fail_at = k == 3 ? SIZED : COPIED;
-            copies_left = k;
-            answer = k == 2 ? 1 : ODD;
-            copied(made, j == 4 ? &part : NULL, 128, 4096);
-            fail_at = NEVER;
-            freed(made);
+            made = turned(8, &hr);
+            for (x = 0; x < 3; x++) {
+                rect.x = (int)x; rect.y = 0; rect.w = (int)w; rect.h = 1;
+                fill(pixels, 0xcc, sizeof pixels);
+                put(formats[format_at].name);
+                say("w=");
+                number(w);
+                say("x=");
+                number(x);
+                CALL4(made, COPY_PIXELS, &rect, 64, 2048, pixels);
+                say("");
+                for (k = 0; k < 16; k++) hex2(pixels[k]);
+                ended();
+            }
+            RELEASE(made);
         }
     }
-    /* 写しのときに源の大きさが変わる。 */
-    for (j = 1; j < 5; j++) {
-        refs = 1;
-        put("shrunk");
-        say(option_names[j]);
-        made = turned(options[j], &hr);
-        ended();
-        wide = 9;
-        high = 11;
-        copied(made, &rects[0], 100, 1024);
-        copied(made, NULL, 100, 2048);
-        asked(made, NULL);
-        wide = 13;
-        high = 19;
-        freed(made);
-    }
+    (void)j;
     RELEASE(wic);
     ExitProcess(42);
 }

@@ -68,7 +68,7 @@ typedef unsigned long long ULONGLONG;
 typedef struct { void *name; DWORD type; ULONGLONG size; DWORD rest[14]; } STAT;
 _Static_assert(sizeof(STAT) == 72, "STATSTG");
 static void *wic;
-static inline void line(const char *name, DWORD k) { put(name); if (k) put(" again"); put("\r\n"); }
+static inline void head(const char *name, DWORD k) { put(name); if (k) put(" again"); put("\r\n"); }
 typedef struct { const void *const *table; const unsigned char *data; DWORD size, at, refs; } MINE;
 static MINE mine;
 static DWORD fail_read, fail_seek, fail_stat, short_read, quiet;
@@ -135,7 +135,7 @@ static void all(DWORD option) {
     put("  frame:"); hr = CALL2(decoder, DECODER_FRAME, 0, &frame); done("frame", hr);
     if (hr == 0) {
         put("  size:"); hr = CALL2(frame, GET_SIZE, &w, &h); done("size", hr);
-        put("  format:"); hr = CALL1(frame, GET_PIXEL_FORMAT, &f); done("format", hr);
+        put("  format:"); hr = CALL1(frame, 4, &f); done("format", hr);
         put("  resolution:"); hr = CALL2(frame, GET_RESOLUTION, res, res + 2); done("resolution", hr);
         put("  copy:"); hr = CALL4(frame, COPY_PIXELS, NULL, 1024, 65536, p); done("copy", hr);
         put("  again:"); hr = CALL4(frame, COPY_PIXELS, NULL, 1024, 65536, p); done("again", hr);
@@ -146,12 +146,12 @@ static void all(DWORD option) {
 static void run(void) {
     DWORD n, k;
     for (n = 0; n < 7; n++) {
-        line(files[n].name, 0);
+        head(files[n].name, 0);
         reset(n); all(0);
         put(" load\r\n"); reset(n); all(1);
     }
     for (n = 0; n < 7; n += 2) {
-        line(files[n].name, 1);
+        head(files[n].name, 1);
         put(" from 7\r\n"); reset(n); mine.at = 7; all(0);
         put(" short 5\r\n"); reset(n); short_read = 5; all(0);
         put(" no stat\r\n"); reset(n); fail_stat = 1; all(0);

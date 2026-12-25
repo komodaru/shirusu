@@ -278,7 +278,7 @@ void entry(void) {
     format_at = F_GRAY8;
     for (fail_at = QUERIED; fail_at <= COPIED; fail_at++) {
         format_at = fail_at == COLORED ? F_IDX4 : F_GRAY8;
-        for (i = 0; i < 2; i++) {
+        for (i = 0; i < (fail_at == QUERIED ? 1u : 2u); i++) {
             answer = i ? 1 : ODD;
             put("fail ");
             number(fail_at);

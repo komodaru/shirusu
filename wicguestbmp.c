@@ -1,4 +1,7 @@
-/* ゲストの作った源からのビットマップの測定。 */
+/*
+ * ゲストの作った源 (IWICBitmapSource) からのビットマップの測定 (CreateBitmapFromSource の今すぐ写す作り方と CreateBitmapFromSourceRect):
+ * 呼ぶ順、失敗の答え、聞くたびに形式と大きさが変わる源、矩形の切り方。
+ */
 /* ゲストの作った源 (IWICBitmapSource) と、呼び出しの記録の関数。wicguest.c と wicguestfail.c が使う。 */
 #include "wic.h"
 
@@ -20,7 +23,6 @@ typedef struct {
     const void *const *table;
 } FACE;
 static FACE source;
-static DWORD size_calls, format_calls, wide2, high2, format2;
 
 static void say(const char *name) {
     put(" ");
@@ -77,9 +79,8 @@ static HRESULT WINAPI my_size(void *this, UINT *w, UINT *h) {
         say("null");
         return (HRESULT)0x80070057;
     }
-    size_calls++;
-    *w = size_calls > 1 && wide2 ? wide2 : wide;
-    *h = size_calls > 1 && high2 ? high2 : high;
+    *w = wide;
+    *h = high;
     return fail_at == SIZED ? refuse() : 0;
 }
 
@@ -90,8 +91,7 @@ static HRESULT WINAPI my_format(void *this, GUID *format) {
         say("null");
         return (HRESULT)0x80070057;
     }
-    format_calls++;
-    *format = formats[format_calls > 1 && format2 ? format2 - 1 : format_at].guid;
+    *format = formats[format_at].guid;
     return fail_at == FORMATTED ? refuse() : 0;
 }
 
@@ -227,6 +227,28 @@ static inline void *clipped(const WICRECT *rect, HRESULT *hr) {
     return made;
 }
 
+static DWORD size_calls, format_calls, wide2, high2, format2;
+
+/* 二度目からの大きさと形式が変わる源の方法。 */
+static HRESULT WINAPI changing_size(void *this, UINT *w, UINT *h) {
+    HRESULT hr = my_size(this, w, h);
+    if (++size_calls > 1 && wide2) {
+        *w = wide2;
+        *h = high2;
+    }
+    return hr;
+}
+
+static HRESULT WINAPI changing_format(void *this, GUID *format) {
+    HRESULT hr = my_format(this, format);
+    if (++format_calls > 1 && format2) {
+        *format = formats[format2 - 1].guid;
+    }
+    return hr;
+}
+
+static const void *const changing_table[] = {my_query, my_add, my_release, changing_size, changing_format, my_resolution, my_palette, my_copy};
+
 static void reset(DWORD format) {
     format_at = format;
     fail_at = NEVER;
@@ -338,27 +360,114 @@ static void over(void *src, int x, int y, int w, int h) {
 }
 
 void entry(void) {
-    static const int rects[][4] = {{-1, 0, 5, 5}, {-5, 0, 5, 5}, {-10, 0, 5, 5}, {0, -2, 3, 3}, {-1, -1, 100, 100}, {(int)0x80000000u, 0, 5, 5}, {-13, 0, 20, 5},
-        {-1, 0, 1, 1}, {0x7fffffff, 0, 1, 1}, {1, 0, 0x7fffffff, 1}, {-1, 0, 0x7fffffff, 1}, {0, 0, (int)0x80000000u, 1}, {-1, 0, 0, 1}};
+    static const DWORD kinds[] = {F_GRAY8, F_BGR24, F_IDX4, F_IDX8, F_BW, F_BGRA};
+    DWORD i;
+    static const int rects[][4] = {{-1, 0, 5, 5}, {-5, 0, 5, 5}, {0, -2, 3, 3}, {-1, -1, 100, 100}, {(int)0x80000000u, 0, 5, 5}, {-13, 0, 20, 5},
+        {-1, 0, 1, 1}, {0x7fffffff, 0, 1, 1}, {1, 0, 0x7fffffff, 1}, {0, 1, 1, 0x7fffffff}, {-1, 0, 0x7fffffff, 1}, {0, 0, (int)0x80000000u, 1}, {-1, 0, 0, 1}};
+    static const DWORD odd[][2] = {{0, 0}, {0, 5}, {1, 1}, {0x7fffffff, 1}, {0x80000000u, 1}, {1, 0x80000000u}};
     static unsigned char data[13 * 19];
     void *own = NULL;
-    DWORD i;
+    DWORD k;
     out = GetStdHandle(STD_OUTPUT_HANDLE);
-    source.table = source_table;
+    source.table = changing_table;
     wic = factory();
-    for (i = 0; i < sizeof data; i++) {
-        data[i] = (unsigned char)(i + 1);
+    for (i = 0; i < 6; i++) {
+        reset(kinds[i]);
+        put(formats[kinds[i]].name);
+        ended();
+        both();
+    }
+    put("args\r\n");
+    reset(F_GRAY8);
+    bitmap(3, &source, &source);
+    reset(F_GRAY8);
+    bitmap(0xffffffffu, &source, &source);
+    reset(F_GRAY8);
+    bitmap(2, &source, NULL);
+    reset(F_GRAY8);
+    bitmap(2, NULL, &source);
+    reset(F_GRAY8);
+    rect(1, 2, 5, 6, NULL);
+    reset(F_GRAY8);
+    rect(0, 0, 13, 19, &source);
+    reset(F_GRAY8);
+    rect(0, 0, 100, 100, &source);
+    reset(F_GRAY8);
+    rect(-1, 0, 5, 5, &source);
+    reset(F_GRAY8);
+    rect(0, 0, 0, 5, &source);
+    reset(F_GRAY8);
+    rect(0, 0, -1, 5, &source);
+    reset(F_GRAY8);
+    rect(12, 18, 5, 5, &source);
+    reset(F_GRAY8);
+    rect(13, 0, 1, 1, &source);
+    for (i = 0; i < 2; i++) {
+        put("answer ");
+        put_hex(i ? 1 : ODD);
+        ended();
+        put("second format\r\n");
+        reset(F_IDX8), fail_at = FORMATTED, skipped = 1, answer = i ? 1 : ODD;
+        both();
+        put("copy\r\n");
+        reset(F_GRAY8), fail_at = COPIED, copies_left = 0, answer = i ? 1 : ODD, wrote = i;
+        both();
+    }
+    put("second size\r\n");
+    reset(F_GRAY8), fail_at = SIZED, skipped = 1;
+    both();
+    put("format changes\r\n");
+    reset(F_GRAY8), format2 = F_BGR24 + 1;
+    both();
+    reset(F_BGR24), format2 = F_GRAY8 + 1;
+    both();
+    reset(F_GRAY8), format2 = F_IDX8 + 1;
+    both();
+    reset(F_IDX8), format2 = F_GRAY8 + 1;
+    both();
+    put("size changes\r\n");
+    reset(F_GRAY8), wide2 = 5, high2 = 4;
+    both();
+    reset(F_GRAY8), wide = 5, high = 4, wide2 = 13, high2 = 19;
+    both();
+    reset(F_GRAY8), wide = 5, high = 4, wide2 = 13, high2 = 19;
+    rect(1, 2, 8, 8, &source);
+    put("rects\r\n");
+    for (k = 0; k < sizeof data; k++) {
+        data[k] = (unsigned char)(k + 1);
     }
     CALL7(wic, NEW_BITMAP_MEMORY, 13, 19, &formats[F_GRAY8].guid, 13, sizeof data, data, &own);
-    for (i = 0; i < sizeof rects / sizeof *rects; i++) {
+    for (k = 0; k < sizeof rects / sizeof *rects; k++) {
         reset(F_GRAY8);
         put("guest ");
-        over(&source, rects[i][0], rects[i][1], rects[i][2], rects[i][3]);
+        over(&source, rects[k][0], rects[k][1], rects[k][2], rects[k][3]);
         put("own ");
-        over(own, rects[i][0], rects[i][1], rects[i][2], rects[i][3]);
+        over(own, rects[k][0], rects[k][1], rects[k][2], rects[k][3]);
+    }
+    RELEASE(own);
+    for (k = 0; k < 6; k++) {
+        put("odd ");
+        put_hex(odd[k][0]);
+        put(" ");
+        put_hex(odd[k][1]);
+        ended();
+        reset(F_GRAY8), wide = odd[k][0], high = odd[k][1];
+        both();
+    }
+    for (k = QUERIED; k <= COLORED; k++) {
+        put("fail ");
+        number(k);
+        ended();
+        reset(k == COLORED ? F_IDX4 : F_GRAY8), fail_at = k;
+        both();
+        answer = 1;
+        put("success code\r\n");
+        reset(k == COLORED ? F_IDX4 : F_GRAY8), fail_at = k, answer = 1;
+        both();
     }
     put("no colors\r\n");
-    reset(F_IDX8);
+    reset(F_IDX8), fail_at = COLORED, answer = 0;
+    both();
     RELEASE(wic);
     ExitProcess(42);
 }

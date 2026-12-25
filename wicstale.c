@@ -1,6 +1,5 @@
 /*
- * ゲストの作った源の上の形式の変換器の測定: 形式の組ごとの、源への要求の順と答えと画素、引数の拒み、矩形と置き場の確かめ、
- * ディザ。
+ * ゲストの作った源の上の形式の変換器の測定: 初期化の途中と写しの途中の失敗、NULL の出力先、源の大きさが変わるとき。
  */
 /* ゲストの作った源 (IWICBitmapSource) と、呼び出しの記録の関数。wicguest.c と wicguestfail.c が使う。 */
 #include "wic.h"
@@ -51,12 +50,6 @@ static HRESULT WINAPI my_query(void *this, const GUID *iid, void **got) {
     (void)this;
     say("query:");
     put_hex(iid->data1);
-    if (iid->data1 == 0x7543696au) {
-        for (DWORD n = 0; n < 16; n++) {
-            char t[3] = {"0123456789abcdef"[((const unsigned char *)iid)[n] >> 4], "0123456789abcdef"[((const unsigned char *)iid)[n] & 15], 0};
-            put(t);
-        }
-    }
     *got = NULL;
     if (same_guid(iid, &IID_UNKNOWN) || same_guid(iid, &IID_SOURCE)) {
         *got = &source;
@@ -269,110 +262,93 @@ static void start(void) {
 }
 
 void entry(void) {
-    static const DWORD from[] = {F_GRAY8, F_BGR24, F_BGRA, F_BGR565, F_BW, F_IDX4};
-    static const DWORD to[] = {F_GRAY8, F_BGR24, F_BGRA, F_BGR565, F_BW};
-    static const WICRECT out_of = {12, 18, 2, 2};
-    static const WICRECT odd_rects[] = {{0, 0, 0, 2}, {-1, 0, 2, 2}, {0, 0, 2, 0}, {0, 0, 2, -2}, {0, 0, -2, 2}, {0, 0, 0x7fffffff, 1}, {0, 0, 2, 0x7fffffff}};
-    static GUID strange = {0x12345678, 0, 0, {0, 0, 0, 0, 0, 0, 0, 1}};
-    DWORD i, j;
-    void *made, *palette = NULL, *given = NULL, *fixed = NULL, *blank = NULL;
+    static const DWORD stages[] = {QUERIED, SIZED, FORMATTED, RESOLVED, COLORED};
+    DWORD i, j, k;
+    void *made, *palette = NULL;
     HRESULT hr;
+    UINT w;
+    DWORD dpi[4];
     start();
     CALL1(wic, NEW_PALETTE, &palette);
-    CALL1(wic, NEW_PALETTE, &given);
-    CALL2(given, PALETTE_PREDEFINED, 3, 0);
-    CALL1(wic, NEW_PALETTE, &fixed);
-    CALL2(fixed, PALETTE_PREDEFINED, 2, 0);
-    CALL1(wic, NEW_PALETTE, &blank);
-    for (i = 0; i < 6; i++) {
-        format_at = from[i];
-        for (j = 0; j < 5; j++) {
-            refs = 1;
-            put(formats[from[i]].name);
-            say(formats[to[j]].name);
-            made = converted(&formats[to[j]].guid, 0, NULL, 0, 0, &hr);
-            told("made", hr);
-            refed();
-            facts(made, palette);
-            copies(made);
-            if (j == 0 || j == 4) {
-                copied(made, &out_of, 100, 1024);
-                for (hr = 0; hr < (HRESULT)(sizeof odd_rects / sizeof *odd_rects); hr++) {
-                    copied(made, &odd_rects[hr], 100, 1024);
+    for (i = 0; i < 5; i++) {
+        for (j = 0; j < 2; j++) {
+            for (k = 0; k < 3; k++) {
+                /* QueryInterface の成功はポインタを書くことなので、尋ねを断る所は失敗の答えだけ。 */
+                if (stages[i] == QUERIED && j == 1) {
+                    continue;
                 }
-                copied(made, &part, 1, 1024);
-                copied(made, &part, 0, 1024);
-                copied(made, &part, 100, 511);
-                copied(made, &part, 100, 510);
-                copied(made, &part, 100, 20);
-                put(" ");
-                told("null out", CALL4(made, COPY_PIXELS, &part, 100, 1024, NULL));
-                ended();
+                format_at = k == 2 ? F_IDX4 : F_BGR24;
+                fail_at = stages[i];
+                answer = j == 0 ? ODD : 1;
+                refs = 1;
+                put("stage ");
+                number(i);
+                say("");
+                put_hex(answer);
+                say(k == 0 ? "same" : k == 1 ? "gray" : "idx");
+                made = converted(&formats[k == 0 ? F_BGR24 : F_GRAY8].guid, 0, NULL, 0, 0, &hr);
+                told("made", hr);
+                refed();
+                facts(made, palette);
+                copied(made, &part, 64, 2048);
+                fail_at = NEVER;
+                facts(made, palette);
+                told("again", CALL7(made, INITIALIZE, &source, &formats[F_GRAY8].guid, 0, 0, 0, 0, 0));
+                refed();
+                facts(made, palette);
+                freed(made);
             }
-            freed(made);
         }
-        refs = 1;
-        put(formats[from[i]].name);
-        say("idx8 given");
-        made = converted(&formats[F_IDX8].guid, 0, given, 0, 0, &hr);
-        told("made", hr);
-        refed();
-        facts(made, palette);
-        copied(made, NULL, 128, 4096);
-        freed(made);
     }
-    /* 引数の拒み。 */
-    for (i = 0; i < 3; i++) {
-        static const DWORD srcs[] = {F_BGR24, F_IDX4, F_GRAY8};
-        format_at = srcs[i];
-        for (j = 0; j < 8; j++) {
-            const GUID *target = &formats[F_BW].guid;
-            DWORD dither = 0, kind = 0, high_word = 0;
-            void *with = NULL;
-            /* 灰色の源を索引の形式へパレット無しで変えると、Windows は落ちる。 */
-            if (j == 4 && i == 2) {
-                continue;
-            }
+    /* 二度目の尋ねの失敗。 */
+    for (i = 0; i < 2; i++) {
+        for (k = 0; k < 2; k++) {
+            format_at = F_BGR24;
+            fail_at = i == 0 ? SIZED : FORMATTED;
+            answer = ODD;
+            skipped = 1;
             refs = 1;
-            put("refuse");
+            put("second ");
             number(i);
-            say("");
-            number(j);
-            if (j == 0) target = &strange;
-            if (j == 1) dither = 99;
-            if (j == 2) kind = 99;
-            if (j == 3) high_word = 0x40690000;
-            if (j == 4) target = &formats[F_IDX8].guid;
-            if (j == 5) { target = &formats[F_IDX8].guid; kind = 3; dither = 99; }
-            if (j == 6) { target = &formats[F_IDX8].guid; with = blank; }
-            if (j == 7) { target = &formats[srcs[i]].guid; dither = 99; high_word = 0x40690000; }
-            made = converted(target, dither, with, high_word, kind, &hr);
+            say(k == 0 ? "same" : "gray");
+            made = converted(&formats[k == 0 ? F_BGR24 : F_GRAY8].guid, 0, NULL, 0, 0, &hr);
             told("made", hr);
             refed();
-            copied(made, &part, 64, 2048);
+            fail_at = NEVER;
+            skipped = 0;
+            facts(made, palette);
             told("again", CALL7(made, INITIALIZE, &source, &formats[F_GRAY8].guid, 0, 0, 0, 0, 0));
             refed();
+            facts(made, palette);
             freed(made);
         }
     }
-    /* ディザ。誤差を散らすものは、続きでない行なら始めの行からたどる。 */
-    for (i = 0; i < 4; i++) {
+    /* 写しの途中の失敗と、失敗でない別の答え。 */
+    for (k = 0; k < 4; k++) {
         format_at = F_BGR24;
         refs = 1;
-        put("dither");
-        number(i);
-        made = i < 2 ? converted(&formats[F_BW].guid, 8, i & 1 ? fixed : NULL, 0, i & 1 ? 0 : 2, &hr) : converted(&formats[F_IDX8].guid, 8, i & 1 ? given : NULL, 0, i & 1 ? 0 : 2, &hr);
-        told("made", hr);
-        refed();
-        copies(made);
-        copied(made, &next, 64, 2048);
-        copied(made, &low, 64, 2048);
+        put("broken");
+        number(k);
+        made = converted(&formats[k < 2 ? F_BGR24 : F_GRAY8].guid, 0, NULL, 0, 0, &hr);
+        ended();
+        fail_at = COPIED;
+        copies_left = k & 1;
+        answer = ODD;
+        copied(made, &part, 64, 2048);
+        answer = 1;
+        copies_left = k & 1;
+        copied(made, &part, 64, 2048);
+        for (i = 0; i < 6; i++) {
+            for (j = 0; j < 11; j++) {
+                put(" ");
+                number(pixels[i * 64 + j]);
+            }
+            ended();
+        }
+        fail_at = NEVER;
         freed(made);
     }
     RELEASE(palette);
-    RELEASE(given);
-    RELEASE(fixed);
-    RELEASE(blank);
     RELEASE(wic);
     ExitProcess(42);
 }

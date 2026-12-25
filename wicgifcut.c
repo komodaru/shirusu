@@ -78,6 +78,7 @@ static void run(DWORD w, DWORD h, int laced, DWORD block, DWORD cut, int bytewis
 void entry(void) {
     static const DWORD shapes[][4] = {{8, 8, 0, 20}, {8, 8, 1, 20}, {8, 8, 0, 5}, {5, 12, 0, 20}, {16, 4, 0, 32}};
     DWORD s, cut, first;
+    out = GetStdHandle(STD_OUTPUT_HANDLE);
     wic = factory();
     for (s = 0; s < 5; s++) {
         build(shapes[s][0], shapes[s][1], (int)shapes[s][2], shapes[s][3]);

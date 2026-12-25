@@ -205,11 +205,13 @@ static void used(void *made, HRESULT hr) {
 }
 
 static void all(void) {
-    static const DWORD targets[] = {F_BGR24, F_GRAY8, F_BGRA, F_IDX8};
+    static const DWORD targets[] = {F_BGR24, F_GRAY8, F_BGRA, F_BGR565, F_IDX8};
     static const DWORD turns[] = {0, 1, 2};
     WICRECT part = {2, 3, 9, 13};
-    void *made;
+    void *made, *given = NULL;
     DWORD i;
+    CALL1(wic, NEW_PALETTE, &given);
+    CALL2(given, PALETTE_PREDEFINED, 7, 0);
 #define TRY(title, make)                                                                                                                                       \
     refs = 1;                                                                                                                                                  \
     copies_left = 1;                                                                                                                                           \
@@ -222,8 +224,8 @@ static void all(void) {
         TRY(" turn", (number(turns[i]), CALL1(wic, NEW_FLIP, &made), used(made, CALL2(made, INITIALIZE, &source, turns[i]))));
     }
     TRY(" clipper", (CALL1(wic, NEW_CLIPPER, &made), used(made, CALL2(made, INITIALIZE, &source, &part))));
-    for (i = 0; i < 4; i++) {
-        TRY(" converter:", (put(formats[targets[i]].name), CALL1(wic, NEW_CONVERTER, &made), used(made, CALL7(made, INITIALIZE, &source, &formats[targets[i]].guid, 0, NULL, 0, 0, 0))));
+    for (i = 0; i < 5; i++) {
+        TRY(" converter:", (put(formats[targets[i]].name), CALL1(wic, NEW_CONVERTER, &made), used(made, CALL7(made, INITIALIZE, &source, &formats[targets[i]].guid, 0, targets[i] == F_IDX8 ? given : NULL, 0, 0, 0))));
     }
     for (i = 0; i < 3; i++) {
         HRESULT hr;
@@ -251,6 +253,7 @@ static void all(void) {
         SetLastError(MARK);
         RELEASE(palette);
     }
+    RELEASE(given);
 }
 
 void entry(void) {

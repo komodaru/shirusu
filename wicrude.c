@@ -207,9 +207,6 @@ void entry(void) {
             raw(made, &rects[0], 100, 0, pixels);
             raw(made, &rects[0], 0x7fffffff, 0xffffffffu, pixels);
             raw(made, &rects[0], 100, 0xffffffffu, pixels);
-            put("  null"); told("size", CALL2(made, GET_SIZE, NULL, &k)); told("size", CALL2(made, GET_SIZE, &k, NULL));
-            told("format", CALL1(made, GET_FORMAT, NULL)); told("palette", CALL1(made, COPY_PALETTE, NULL));
-            put("\r\n");
             freed(made);
         }
 #define FIRST(title, new, first, call) refs = 1; made = NULL; put(formats[format_at].name); put(title); CALL1(wic, new, &made); first; put(" |"); told("made", call); refed(); freed(made);

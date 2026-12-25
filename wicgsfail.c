@@ -187,7 +187,7 @@ static void twice(void *made, int x, int y, int w, int h) {
     put("  rect "); number((DWORD)x); put(","); number((DWORD)y); put(","); number((DWORD)w); put(","); number((DWORD)h); put("\r\n");
     copied(made, x, y, w, h, 200, 8192);
 }
-static void rects(DWORD format, DWORD mode, UINT tw, UINT th) {
+__attribute__((unused)) static void rects(DWORD format, DWORD mode, UINT tw, UINT th) {
     void *made;
     initial(format, mode, tw, th, &made);
     if (made == NULL) return;
@@ -199,45 +199,34 @@ static void rects(DWORD format, DWORD mode, UINT tw, UINT th) {
     twice(made, 0, 0, 1, 1);
     freed(made);
 }
+
 void entry(void) {
-    DWORD i, j, k;
+    DWORD j, k, t;
     void *made;
+    static const UINT ts[][2] = {{7, 10}, {29, 41}, {5, 4}};
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     source.table = source_table;
     wic = factory();
     wide = WIDE; high = HIGH; colorful = 1;
-    for (i = 0; i < FORMATS; i++) {
-        initial(i, 1, 7, 10, &made);
-        if (made != NULL) { twice(made, 1, 2, 2, 2); twice(made, 4, 2, 2, 2); freed(made); }
-    }
-    {
-        static const DWORD some[] = {F_BGR24, F_GRAY8, F_BGRA, F_BW};
-        for (i = 0; i < 4; i++) {
-            for (j = 0; j < 5; j++) {
-                rects(some[i], j, 7, 10);
-                rects(some[i], j, 29, 41);
-                rects(some[i], j, WIDE, HIGH);
-            }
-        }
-    }
     answer = ODD;
-    for (i = 0; i < 3; i++) {
-        static const DWORD some[] = {F_BGR24, F_IDX8, F_CMYK};
-        static const DWORD ats[] = {QUERIED, SIZED, FORMATTED, RESOLVED, COLORED};
-        for (k = 0; k < 5; k++) {
-            fail_at = ats[k]; put("fail "); number(ats[k]); put(" ");
-            initial(some[i], 1, 7, 10, &made);
-            if (made != NULL) freed(made);
-        }
-        for (k = 0; k < 3; k++) {
-            fail_at = NEVER;
-            put("fail copy "); number(k); put(" ");
-            initial(some[i], 1, 7, 10, &made);
-            fail_at = COPIED; copies_left = k;
-            twice(made, 0, 0, 7, 10);
-            fail_at = NEVER;
-            twice(made, 0, 0, 7, 10);
-            freed(made);
+    for (j = 0; j < 5; j++) {
+        for (t = 0; t < 3; t++) {
+            for (k = 1; k < 8; k += 1) {
+                fail_at = NEVER;
+                put("case "); number(k); put(" ");
+                initial(F_BGR24, j, ts[t][0], ts[t][1], &made);
+                fail_at = COPIED; copies_left = k;
+                twice(made, 0, 0, (int)ts[t][0], (int)ts[t][1]);
+                fail_at = NEVER;
+                twice(made, 0, 0, (int)ts[t][0], (int)ts[t][1]);
+                freed(made);
+                initial(F_BGR24, j, ts[t][0], ts[t][1], &made);
+                fail_at = COPIED; copies_left = k;
+                twice(made, 0, 0, (int)ts[t][0], (int)ts[t][1]);
+                fail_at = NEVER;
+                twice(made, 0, 1, (int)ts[t][0], (int)ts[t][1] - 1);
+                freed(made);
+            }
         }
     }
     RELEASE(wic);

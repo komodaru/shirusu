@@ -536,7 +536,7 @@ void entry(void) {
         made(16, 0);
         for (i = 0; i < 2; i++) {
             started("empty", i ? F_GRAY8 : F_BGR24);
-            empty_iid = IID_CONVERTING.data1;
+            empty_iid = 0x7543696a;
             made(16, 0);
         }
     }

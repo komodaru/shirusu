@@ -51,6 +51,12 @@ static HRESULT WINAPI my_query(void *this, const GUID *iid, void **got) {
     (void)this;
     say("query:");
     put_hex(iid->data1);
+    if (iid->data1 == 0x7543696au) {
+        for (DWORD n = 0; n < 16; n++) {
+            char t[3] = {"0123456789abcdef"[((const unsigned char *)iid)[n] >> 4], "0123456789abcdef"[((const unsigned char *)iid)[n] & 15], 0};
+            put(t);
+        }
+    }
     *got = NULL;
     if (same_guid(iid, &IID_UNKNOWN) || same_guid(iid, &IID_SOURCE)) {
         *got = &source;
@@ -207,14 +213,14 @@ static void freed(void *made) {
 static const DWORD options[] = {0, 1, 2, 3, 8, 16, 9, 11};
 static const char *const option_names[] = {"turn0", "turn1", "turn2", "turn3", "turn8", "turn16", "turn9", "turn11"};
 
-static void *turned(DWORD option, HRESULT *hr) {
+static inline void *turned(DWORD option, HRESULT *hr) {
     void *made = NULL;
     CALL1(wic, NEW_FLIP, &made);
     *hr = CALL2(made, INITIALIZE, &source, option);
     return made;
 }
 
-static void *clipped(const WICRECT *rect, HRESULT *hr) {
+static inline void *clipped(const WICRECT *rect, HRESULT *hr) {
     void *made = NULL;
     CALL1(wic, NEW_CLIPPER, &made);
     *hr = CALL2(made, INITIALIZE, &source, rect);

@@ -122,7 +122,7 @@ void entry(void) {
         refs = 1;
         put("dither");
         number(k);
-        made = converted(k < 2 ? F_BW : F_IDX8, k & 1 ? 1 : 4, given, 0, &hr);
+        made = converted(k < 2 ? F_BW : F_IDX8, 8, (k & 1) ? given : NULL, (k & 1) ? 0 : 2, &hr);
         told("made", hr);
         refed();
         copies(made);

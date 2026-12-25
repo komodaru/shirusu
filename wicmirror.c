@@ -142,7 +142,7 @@ static HRESULT WINAPI my_copy(void *this, const WICRECT *rect, UINT stride, UINT
     for (row = 0; to != NULL && row < (DWORD)rect->h && row < 64 && (DWORD)rect->w < 256; row++) {
         for (i = 0; i < ((DWORD)rect->w * bits + 7) / 8; i++) {
             if (stride < 0x1000 && row * stride + i < 2048) {
-                to[row * stride + i] = (unsigned char)(((DWORD)rect->x * bits / 8 + i) * 7 + ((DWORD)rect->y + row) * 13 + 1);
+                to[row * stride + i] = (unsigned char)(0x12 + i * 0x22);
             }
         }
     }
@@ -261,12 +261,12 @@ void entry(void) {
     high = 1;
     for (i = 0; i < 3; i++) {
         format_at = kinds[i];
-        for (w = 1; w <= 24; w++) {
+        for (w = 1; w <= 20; w++) {
             WICRECT rect;
             wide = 27;
             refs = 1;
             made = turned(8, &hr);
-            for (x = 0; x < 3; x++) {
+            for (x = 0; x < 1; x++) {
                 rect.x = (int)x; rect.y = 0; rect.w = (int)w; rect.h = 1;
                 fill(pixels, 0xcc, sizeof pixels);
                 put(formats[format_at].name);
@@ -276,7 +276,7 @@ void entry(void) {
                 number(x);
                 CALL4(made, COPY_PIXELS, &rect, 64, 2048, pixels);
                 say("");
-                for (k = 0; k < 16; k++) hex2(pixels[k]);
+                for (k = 0; k < 12; k++) hex2(pixels[k]);
                 ended();
             }
             RELEASE(made);

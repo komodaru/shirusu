@@ -88,7 +88,7 @@ static int same_iid(const GUID *a, const GUID *b) {
 
 static HRESULT WINAPI st_query(MINE *this, const GUID *iid, void **got) {
     put(" q:");
-    put_hex(iid->Data1);
+    put_hex(iid->data1);
     if (same_iid(iid, &unknown) || same_iid(iid, &istream)) {
         *got = this;
         this->refs++;

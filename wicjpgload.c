@@ -131,7 +131,6 @@ static const unsigned char small[] = {
     238, 243, 27, 46, 73, 231, 57, 108, 13, 223, 46, 220, 46, 60, 186, 188, 81, 142, 205, 241, 83, 192, 229, 246, 165, 203, 38, 156, 158, 174, 201, 181, 117,
     165, 175, 163, 211, 211, 94, 133, 100, 188, 51, 245, 216, 78, 189, 73, 218, 52, 210, 147, 182, 246, 119, 219, 207, 78, 186, 126, 71, 255, 217,
 };
-static const unsigned char heads[] = {0};
 static unsigned char data[32768];
 static const struct { const char *name; DWORD size; } files[] = {
     {"nojfif", 770}, {"jfif", 788}, {"thumb", 794}, {"com", 797}, {"com2", 807}, {"comonly", 779},
@@ -292,15 +291,6 @@ static void head(const char *name, const char *how, DWORD k) {
     put("\r\n");
 }
 
-static void released(const char *what, void *object) {
-    put("  release ");
-    put(what);
-    put(":");
-    put(" left=");
-    num(RELEASE(object));
-    done("released", 0);
-}
-
 /* 一つ目の絵の全部を写して、写した後の置き場の和を書く。 */
 static void copied(void *decoder) {
     static unsigned char p[32768];
@@ -363,6 +353,12 @@ void entry(void) {
         fail_seek = k;
         made(0);
     }
+    load = 0;
+    head("com", "ondemand fail seek ", 20);
+    reset(3);
+    fail_seek = 20;
+    made(0);
+    load = 1;
     skip = 7;
     head("jfif", "after ", skip);
     reset(1);

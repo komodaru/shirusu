@@ -967,6 +967,43 @@ static void turn_case(DWORD options) {
     closed(made, frame, decoder);
 }
 
+
+static void turn_fail(DWORD options, DWORD k) {
+    void *decoder = NULL, *frame, *made = NULL;
+    DWORD w = 0, h = 0;
+    head(files[0].name, "turnfail", options);
+    reset(0);
+    frame = opened(&decoder);
+    CALL1(wic, NEW_FLIP, &made);
+    CALL2(made, INITIALIZE, frame, options);
+    CALL2(made, GET_SIZE, &w, &h);
+    put("  fail="); num(k); put("\r\n");
+    fail_read = k;
+    rect(made, "all", 0, 0, (int)w, (int)h, 3);
+    fail_read = 0;
+    rect(made, "after", 0, 0, (int)w, (int)h, 3);
+    closed(made, frame, decoder);
+}
+
+static void mixed(void) {
+    void *decoder = NULL, *frame, *made = NULL, *other = NULL;
+    head(files[0].name, "mixed", 0);
+    reset(0);
+    frame = opened(&decoder);
+    CALL1(wic, NEW_SCALER, &made);
+    CALL4(made, INITIALIZE, frame, 32, 320, 1);
+    CALL1(wic, NEW_SCALER, &other);
+    CALL4(other, INITIALIZE, frame, 16, 160, 1);
+    rect(made, "half", 0, 4, 32, 3, 3);
+    rect(frame, "frame", 0, 100, 64, 3, 3);
+    rect(made, "half2", 0, 60, 32, 3, 3);
+    rect(other, "quarter", 0, 40, 16, 3, 3);
+    rect(made, "half3", 0, 90, 32, 3, 3);
+    put("  release ");
+    CALL0(other, 2);
+    closed(made, frame, decoder);
+}
+
 void entry(void) {
     DWORD n, k;
     static const DWORD turns[] = {0, 1, 2, 3, 8, 9, 16, 17};
@@ -983,5 +1020,11 @@ void entry(void) {
     for (k = 0; k < 8; k++) {
         turn_case(turns[k]);
     }
+    for (n = 1; n < 8; n++) {
+        for (k = 1; k <= 3; k++) {
+            turn_fail(turns[n], k);
+        }
+    }
+    mixed();
     ExitProcess(42);
 }

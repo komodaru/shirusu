@@ -377,7 +377,7 @@ __attribute__((unused)) static void closed(void *made) {
 }
 
 
-static void conv(const char *name, DWORD from, DWORD to, DWORD dither, double threshold, DWORD kind, void *palette) {
+static void conv(const char *name, DWORD from, DWORD to, DWORD dither, DWORD threshold, DWORD kind, void *palette) {
     void *made = NULL;
     UINT a = 0, b = 0;
     GUID got;
@@ -385,8 +385,8 @@ static void conv(const char *name, DWORD from, DWORD to, DWORD dither, double th
     DWORD words[2];
     put(name); said("from", from); said("to", to);
     CALL1(wic, NEW_CONVERTER, &made);
-    words[0] = ((DWORD *)&threshold)[0];
-    words[1] = ((DWORD *)&threshold)[1];
+    words[0] = 0;
+    words[1] = threshold;
     told("in", CALL7(made, 8, &source, &formats[to].guid, dither, palette, words[0], words[1], kind));
     said("refs", refs);
     ended();
@@ -460,7 +460,7 @@ void entry(void) {
     fresh(F_BGR24); fail_at = FORMATTED; conv("fmt0", F_BGR24, F_BGRA, 0, 0, 0, NULL);
     fresh(F_BGR24); fail_at = FORMATTED; skipped = 1; conv("fmt1", F_BGR24, F_BGRA, 0, 0, 0, NULL);
     fresh(F_BGR24); conv("baddither", F_BGR24, F_BGRA, 9, 0, 0, NULL);
-    fresh(F_BGR24); conv("threshold", F_BGR24, F_BGRA, 0, 50.0, 0, NULL);
+    fresh(F_BGR24); conv("threshold", F_BGR24, F_BGRA, 0, 0x40490000u, 0, NULL);
     fresh(F_IDX8); conv("index", F_IDX8, F_BGRA, 0, 0, 0, NULL);
     fresh(F_BGRA); conv("toindex", F_BGRA, F_IDX8, 0, 0, 1, NULL);
     copies("copy_same", F_BGR24, F_BGR24);

@@ -268,30 +268,32 @@ static void one(const char *name, DWORD to, DWORD dither, DWORD high_word, DWORD
 }
 
 void entry(void) {
-    static const DWORD from[] = {F_GRAY8, F_BGR24, F_BGRA, F_IDX4, F_CMYK, F_BGR565};
-    DWORD i, k;
+    DWORD k;
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     source.table = source_table;
     wic = factory();
     wide = WIDE;
     high = HIGH;
-    for (i = 0; i < 6; i++) {
-        start(from[i]);
-        put(formats[from[i]].name);
-        one(" idx8", F_IDX8, 0, 0, 1);
-    }
-    for (i = 0; i < 2; i++) {
-        start(i ? F_GRAY8 : F_BGRA);
-        one("idx4 clear", F_IDX4, 0, 0x40490000, 1);
-        start(i ? F_GRAY8 : F_BGRA);
-        one("bw cut", F_BW, 0, 0, 1);
-        start(i ? F_GRAY8 : F_BGRA);
-        one("idx1 diffused", F_IDX8 - 3, 8, 0, 1);
-    }
-    start(F_GRAY8);
-    one("kind0", F_IDX8, 0, 0, 0);
+    start(F_CMYK);
+    one("cmyk fixed", F_IDX8, 0, 0, 3);
+    start(F_CMYK);
+    one("cmyk bgr24", F_BGR24, 0, 0, 0);
+    start(F_CMYK);
+    one("cmyk clear", F_IDX8, 0, 0x40490000, 1);
+    start(F_CMYK);
+    fail_at = RESOLVED;
+    one("cmyk resolution fails", F_IDX8, 0, 0, 1);
+    start(F_BGR24);
+    one("bgr24 clear", F_IDX8, 0, 0x40490000, 1);
+    start(F_IDX4);
+    one("idx4 clear", F_IDX8, 0, 0x40490000, 1);
+    start(F_BGR24);
+    fail_at = RESOLVED;
+    one("bgr24 resolution fails", F_IDX8, 0, 0, 1);
     start(F_GRAY8);
     one("kind9", F_IDX8, 0, 0, 40);
+    start(F_GRAY8);
+    one("bad dither", F_IDX8, 99, 0, 1);
     for (k = 0; k < 6; k++) {
         start(F_GRAY8);
         fail_at = FORMATTED;
@@ -323,6 +325,8 @@ void entry(void) {
     start(F_IDX4);
     fail_at = COLORED;
     one("colors fail", F_IDX8, 0, 0, 1);
+    start(F_GRAY8);
+    one("kind0", F_IDX8, 0, 0, 0);
     RELEASE(wic);
     ExitProcess(42);
 }

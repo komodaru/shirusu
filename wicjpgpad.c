@@ -2069,7 +2069,7 @@ static void *wic;
 static MINE mine;
 static DWORD load = 1;
 /* 何番目の読みと移動を失敗させるか (0 なら失敗させない)。 */
-static DWORD fail_read, fail_seek, skip;
+static DWORD fail_read, fail_seek, skip, quiet = 1, reads;
 
 static void num(DWORD value) {
     char text[12];
@@ -2094,8 +2094,10 @@ static int same_iid(const GUID *a, const GUID *b) {
 }
 
 static HRESULT WINAPI st_query(MINE *this, const GUID *iid, void **got) {
-    put(" q:");
-    put_hex(iid->data1);
+    if (!quiet) {
+        put(" q:");
+        put_hex(iid->data1);
+    }
     if (same_iid(iid, &unknown) || same_iid(iid, &istream)) {
         *got = this;
         this->refs++;
@@ -2105,17 +2107,19 @@ static HRESULT WINAPI st_query(MINE *this, const GUID *iid, void **got) {
     return (HRESULT)0x80004002u;
 }
 static DWORD WINAPI st_add(MINE *this) {
-    put(" +");
+    
     return ++this->refs;
 }
 static DWORD WINAPI st_release(MINE *this) {
-    put(" -");
     return --this->refs;
 }
 static HRESULT WINAPI st_read(MINE *this, unsigned char *to, DWORD count, DWORD *done) {
     DWORD left = this->at < this->size ? this->size - this->at : 0, n = count < left ? count : left, i;
-    put(" r");
-    num(count);
+    reads++;
+    if (!quiet) {
+        put(" r");
+        num(count);
+    }
     if (fail_read != 0 && --fail_read == 0) {
         put("!");
         return (HRESULT)0x80041234u;
@@ -2130,14 +2134,16 @@ static HRESULT WINAPI st_read(MINE *this, unsigned char *to, DWORD count, DWORD 
     return n == count ? 0 : 1;
 }
 static HRESULT WINAPI st_seek(MINE *this, DWORD low, DWORD high, DWORD origin, DWORD *to) {
-    put(" s");
-    num(origin);
-    put(":");
-    num(low);
+    if (!quiet) {
+        put(" s");
+        num(origin);
+        put(":");
+        num(low);
+    }
     if (high != 0) {
         put("/high");
     }
-    if (to == NULL) {
+    if (to == NULL && !quiet) {
         put("n");
     }
     if (fail_seek != 0 && --fail_seek == 0) {
@@ -2153,8 +2159,7 @@ static HRESULT WINAPI st_seek(MINE *this, DWORD low, DWORD high, DWORD origin, D
 }
 static HRESULT WINAPI st_stat(MINE *this, DWORD *to, DWORD flag) {
     DWORD i;
-    put(" stat");
-    num(flag);
+    (void)flag;
     for (i = 0; i < 18; i++) {
         to[i] = 0;
     }
@@ -2281,24 +2286,39 @@ static void copied(void *frame, int x, int y, int w, int h) {
     done("copy", hr);
 }
 
-static void rows(void) {
+static void rows(DWORD file, DWORD pad) {
     void *decoder = NULL, *frame = NULL;
-    DWORD size[2] = {0, 0}, y;
-    put("  calls:");
-    if (CALL4(wic, DECODER_STREAM, &mine, NULL, load, &decoder) != 0) {
-        return;
+    DWORD size[2] = {0, 0}, y, seen, i, length = files[file].size;
+    reset(file);
+    for (i = length; i > 2; i--) {
+        data[i - 1 + pad + 4] = data[i - 1];
     }
-    if (CALL2(decoder, DECODER_FRAME, 0, &frame) != 0) {
+    data[2] = 0xFF;
+    data[3] = 0xFE;
+    data[4] = (unsigned char)((pad + 2) >> 8);
+    data[5] = (unsigned char)(pad + 2);
+    for (i = 0; i < pad; i++) {
+        data[6 + i] = 'x';
+    }
+    mine.size = length + pad + 4;
+    reads = 0;
+    num(pad);
+    if (CALL4(wic, DECODER_STREAM, &mine, NULL, load, &decoder) != 0 || CALL2(decoder, DECODER_FRAME, 0, &frame) != 0) {
+        put(" fail\r\n");
         return;
     }
     CALL2(frame, GET_SIZE, &size[0], &size[1]);
+    put(" made=");
+    num(reads);
+    seen = reads;
     for (y = 0; y < size[1]; y++) {
         static unsigned char p[4096];
         int rect[4] = {0, (int)y, (int)size[0], 1};
-        put(" y");
-        num(y);
-        if (CALL4(frame, COPY_PIXELS, rect, size[0] * 4, sizeof(p), p) != 0) {
-            put("!");
+        CALL4(frame, COPY_PIXELS, rect, size[0] * 4, sizeof(p), p);
+        while (seen < reads) {
+            put(" ");
+            num(y);
+            seen++;
         }
     }
     put("\r\n");
@@ -2306,69 +2326,17 @@ static void rows(void) {
     RELEASE(decoder);
 }
 
-static void made(int early) {
-    void *decoder = NULL, *frame = NULL;
-    HRESULT hr;
-    put("  calls:");
-    hr = CALL4(wic, DECODER_STREAM, &mine, NULL, load, &decoder);
-    done("decoder", hr);
-    if (hr != 0) {
-        return;
-    }
-    put("  frame:");
-    hr = CALL2(decoder, DECODER_FRAME, 0, &frame);
-    done("frame", hr);
-    if (hr == 0) {
-        DWORD size[2] = {0, 0};
-        facts(frame);
-        CALL2(frame, GET_SIZE, &size[0], &size[1]);
-        if (early == 0) {
-            copied(frame, 0, 0, (int)size[0], (int)size[1]);
-            copied(frame, 0, 0, (int)size[0], (int)size[1]);
-            copied(frame, 1, 1, 3, 2);
-        } else {
-            copied(frame, 0, 0, (int)size[0], 1);
-            copied(frame, 0, 1, (int)size[0], 1);
-            copied(frame, 0, 9, (int)size[0], 2);
-            copied(frame, 0, 2, (int)size[0], 1);
-        }
-        released("frame", frame);
-    }
-    released("decoder", decoder);
-}
-
 void entry(void) {
-    DWORD n, k;
+    DWORD k, n;
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     wic = factory();
-    for (load = 0; load < 2; load++) {
-        for (n = 0; n < FILES; n++) {
-            for (k = 0; k < 2; k++) {
-                head(files[n].name, k == 0 ? "whole load" : "rows load", load);
-                reset(n);
-                made((int)k);
-            }
+    load = 0;
+    for (n = 2; n <= 3; n++) {
+        put(files[n].name);
+        put("\r\n");
+        for (k = 0; k < 1800; k++) {
+            rows(n, k);
         }
     }
-    load = 0;
-    for (n = 0; n < FILES; n++) {
-        head(files[n].name, "each row", 0);
-        reset(n);
-        rows();
-    }
-    for (k = 1; k <= 8; k++) {
-        head("big", "fail read ", k);
-        reset(2);
-        fail_read = k;
-        made(0);
-        head("big", "fail seek ", k);
-        reset(2);
-        fail_seek = k;
-        made(0);
-    }
-    skip = 7;
-    head("small", "from ", skip);
-    reset(0);
-    made(0);
     ExitProcess(42);
 }

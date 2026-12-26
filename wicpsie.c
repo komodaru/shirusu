@@ -1,12 +1,32 @@
 #include "wic.h"
 static const unsigned char small[] = {
-137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,5,0,0,0,4,8,2,0,0,0,201,81,98,23,0,0,0,75,73,68,65,
-84,120,218,1,64,0,191,255,0,0,11,22,33,44,55,66,77,88,99,110,121,132,143,154,0,37,48,59,70,81,92,103,114,125,136,147,158,169,180,191,
-0,74,85,96,107,118,129,140,151,162,173,184,195,206,217,228,0,111,122,133,144,155,166,177,188,199,210,221,232,243,3,14,1,172,29,25,99,108,254,10,
-0,0,0,0,73,69,78,68,174,66,96,130,
+137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,5,0,0,0,4,8,2,0,0,0,201,81,98,23,0,0,0,37,73,68,65,
+84,120,156,99,96,224,102,103,230,227,98,99,226,229,100,101,228,225,96,97,64,229,113,51,160,240,216,153,25,80,120,124,92,0,53,21,1,165,188,225,
+230,250,0,0,0,0,73,69,78,68,174,66,96,130,137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,5,0,0,0,4,8,2,
+0,0,0,201,81,98,23,0,0,0,9,116,69,88,116,84,105,116,108,101,0,97,98,99,252,154,121,237,0,0,0,37,73,68,65,84,120,156,99,96,
+224,102,103,230,227,98,99,226,229,100,101,228,225,96,97,64,229,113,51,160,240,216,153,25,80,120,124,92,0,53,21,1,165,188,225,230,250,0,0,0,
+0,73,69,78,68,174,66,96,130,137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,5,0,0,0,4,8,3,0,0,0,113,237,
+5,114,0,0,0,27,73,68,65,84,120,156,99,96,224,102,103,230,99,0,98,46,54,6,32,102,226,101,0,98,78,86,0,7,57,0,156,231,101,65,
+217,0,0,0,48,80,76,84,69,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,
+31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,173,151,142,239,0,0,0,0,73,69,78,68,174,66,96,130,137,80,78,71,13,10,26,
+10,0,0,0,13,73,72,68,82,0,0,0,5,0,0,0,4,8,3,0,0,0,113,237,5,114,0,0,0,27,73,68,65,84,120,156,99,96,224,102,
+103,230,99,0,98,46,54,6,32,102,226,101,0,98,78,86,0,7,57,0,156,231,101,65,217,0,0,0,0,73,69,78,68,174,66,96,130,137,80,78,
+71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,5,0,0,0,4,8,3,0,0,0,113,237,5,114,0,0,0,48,80,76,84,69,0,1,
+2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,
+42,43,44,45,46,47,173,151,142,239,0,0,0,27,73,68,65,84,120,156,99,96,224,102,103,230,99,0,98,46,54,6,32,102,226,101,0,98,78,86,
+0,7,57,0,156,231,101,65,217,0,0,0,0,73,69,78,68,174,66,96,130,66,77,66,0,0,0,0,0,0,0,54,0,0,0,40,0,0,0,2,
+0,0,0,2,0,0,0,1,0,24,0,0,0,0,0,16,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,2,3,4,
+5,6,7,8,9,10,11,12,13,14,15,
 };
-static const struct { const char *name; DWORD size, wide, high; } files[] = {{"plain", 132, 5, 4}};
-static int yes;
+static const struct { const char *name; DWORD size, wide, high; } files[] = {
+{"plain", 94, 5, 4},
+{"text", 115, 5, 4},
+{"plteafter", 144, 5, 4},
+{"noplte", 84, 5, 4},
+{"pltefirst", 144, 5, 4},
+{"bmp", 70, 2, 2},
+};
+#define FILES 6
 static const GUID IID_STREAM = {0x0000000c, 0x0000, 0x0000, {0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}};
 typedef unsigned long long ULONGLONG;
 typedef struct { void *name; DWORD type; ULONGLONG size; DWORD rest[14]; } STAT;
@@ -42,8 +62,8 @@ static void end(void) {
 }
 static void say(const char *name) { add(name); end(); }
 static HRESULT WINAPI st_query(MINE *this, const GUID *iid, void **got) {
-    add("q:"); flush(); { const unsigned char *g = (const unsigned char *)iid; int i; char h[3]; h[2] = 0; for (i = 0; i < 16; i++) { h[0] = "0123456789abcdef"[g[i] >> 4]; h[1] = "0123456789abcdef"[g[i] & 15]; put(h); } put(" "); } end();
-    if (yes || same_guid(iid, &IID_UNKNOWN) || same_guid(iid, &IID_STREAM)) { *got = this; this->refs++; return 0; }
+    add("q:"); addn(iid->data1); end();
+    if (same_guid(iid, &IID_UNKNOWN) || same_guid(iid, &IID_STREAM)) { *got = this; this->refs++; return 0; }
     *got = NULL; return (HRESULT)0x80004002u;
 }
 static DWORD WINAPI st_add(MINE *this) { if (ref_log) say("+"); return ++this->refs; }
@@ -91,58 +111,41 @@ static void reset(DWORD n) {
 static void done(const char *what, HRESULT hr) {
     flush(); put(" -> "); put(what); put("="); put_hex((DWORD)hr); put(" refs"); num(mine.refs); put(" at"); num(mine.at); put("\r\n");
 }
+
 static DWORD check(const unsigned char *p, DWORD n) { DWORD i, h = 2166136261u; for (i = 0; i < n; i++) h = (h ^ p[i]) * 16777619u; return h; }
-static unsigned char p[200000];
-static void copy(void *frame, const char *what, const int *rect, DWORD stride) {
-    DWORD i; HRESULT hr;
-    for (i = 0; i < sizeof(p); i++) p[i] = 0xCD;
-    put("  "); put(what); put(":"); hr = CALL4(frame, COPY_PIXELS, rect, stride, sizeof(p), p);
-    flush(); put(" sum="); put_hex(check(p, 4096)); done(what, hr);
-}
-typedef void (*ARM)(DWORD);
-static void arm_read(DWORD k) { fail_read = k; }
-static void arm_seek(DWORD k) { fail_seek = k; }
-static void arm_short(DWORD k) { short_read = k; }
-static void arm_zero(DWORD k) { zero_read = k; }
-static void all(DWORD n, DWORD option, int extras, ARM later, DWORD k) {
-    void *decoder = NULL, *frame = NULL, *palette = NULL, *got = NULL; HRESULT hr; UINT w = 0, h = 0, count = 0; GUID f; double res[2];
-    DWORD stride = files[n].wide * 3; int row[4];
-    put("  make:"); hr = CALL4(wic, DECODER_STREAM, &mine, NULL, option, &decoder); done("decoder", hr);
-    disarm();
-    if (hr != 0) return;
-    put("  frame:"); hr = CALL2(decoder, DECODER_FRAME, 0, &frame); done("frame", hr);
+static unsigned char p[4096];
+static void memory(DWORD n, DWORD option, int meta, int pixels, const char *what) {
+    void *s = NULL, *decoder = NULL, *frame = NULL, *reader = NULL, *palette = NULL; HRESULT hr;
+    put(what); put(" mem "); put(files[n].name);
+    CALL1(wic, NEW_STREAM, &s); CALL2(s, 16, small + offset(n), files[n].size);
+    hr = CALL4(wic, DECODER_STREAM, s, NULL, option, &decoder); put(" make="); put_hex((DWORD)hr);
     if (hr == 0) {
-        put("  size:"); hr = CALL2(frame, GET_SIZE, &w, &h); done("size", hr);
-        put("  format:"); hr = CALL1(frame, GET_FORMAT, &f); done("format", hr);
-        put("  resolution:"); hr = CALL2(frame, GET_RESOLUTION, res, res + 1); done("resolution", hr);
-        if (later) {
-            later(k); copy(frame, "copy", NULL, stride); disarm();
-            copy(frame, "again", NULL, stride);
-        } else {
-            if (extras) {
-                CALL1(wic, NEW_PALETTE, &palette);
-                put("  palette:"); hr = CALL1(frame, COPY_PALETTE, palette); done("palette", hr);
-                put("  dpalette:"); hr = CALL1(decoder, DECODER_PALETTE, palette); done("dpalette", hr);
-                RELEASE(palette);
-                put("  contexts:"); hr = CALL3(frame, FRAME_CONTEXTS, 0, NULL, &count); done("contexts", hr);
-                put("  thumbnail:"); got = NULL; hr = CALL1(frame, FRAME_THUMBNAIL, &got); done("thumbnail", hr);
-                if (got) RELEASE(got);
-                put("  metadata:"); got = NULL; hr = CALL1(frame, FRAME_METADATA, &got); done("metadata", hr);
-                if (got) { RELEASE(got); put("  released metadata:"); done("released", 0); }
+        hr = CALL2(decoder, DECODER_FRAME, 0, &frame); put(" frame="); put_hex((DWORD)hr);
+        if (hr == 0) {
+            if (meta) { hr = CALL1(frame, FRAME_METADATA, &reader); put(" meta="); put_hex((DWORD)hr); if (reader) RELEASE(reader); }
+            if (pixels) {
+                DWORD i; for (i = 0; i < sizeof(p); i++) p[i] = 0xCD;
+                CALL1(wic, NEW_PALETTE, &palette); hr = CALL1(frame, COPY_PALETTE, palette); put(" palette="); put_hex((DWORD)hr); RELEASE(palette);
+                hr = CALL4(frame, COPY_PIXELS, NULL, 16, sizeof(p), p); put(" copy="); put_hex((DWORD)hr); put(" sum="); put_hex(check(p, 64));
             }
-            row[0] = 0; row[1] = (int)files[n].high - 1; row[2] = (int)files[n].wide; row[3] = 1;
-            copy(frame, "last", row, stride);
-            row[1] = 0; copy(frame, "first", row, stride);
-            row[1] = 1; copy(frame, "second", row, stride);
-            copy(frame, "whole", NULL, stride);
+            RELEASE(frame);
         }
-        put("  release frame:"); RELEASE(frame); done("released", 0);
+        RELEASE(decoder);
     }
-    put("  release decoder:"); RELEASE(decoder); done("released", 0);
+    RELEASE(s); put("\r\n");
 }
-static void head(const char *name, const char *how, DWORD k) { flush(); put(name); put(" "); put(how); if (k) num(k); put("\r\n"); }
-static void run(void) {
-    head(files[0].name, "demand", 0); reset(0); ref_log = 1; all(0, 0, 0, NULL, 0);
-    yes = 1; head(files[0].name, "yes", 0); reset(0); all(0, 0, 0, NULL, 0);
+static void guest(DWORD n, DWORD option, const char *what) {
+    void *decoder = NULL, *frame = NULL, *palette = NULL; HRESULT hr; DWORD i;
+    put(what); put(" guest "); put(files[n].name); put("\r\n ");
+    reset(n); ref_log = 1; hr = CALL4(wic, DECODER_STREAM, &mine, NULL, option, &decoder); done("make", hr); ref_log = 0;
+    if (hr != 0) return;
+    hr = CALL2(decoder, DECODER_FRAME, 0, &frame); done("frame", hr);
+    if (hr == 0) {
+        for (i = 0; i < sizeof(p); i++) p[i] = 0xCD;
+        CALL1(wic, NEW_PALETTE, &palette); hr = CALL1(frame, COPY_PALETTE, palette); done("palette", hr); RELEASE(palette);
+        hr = CALL4(frame, COPY_PIXELS, NULL, 16, sizeof(p), p); flush(); put(" sum="); put_hex(check(p, 64)); done("copy", hr);
+        RELEASE(frame);
+    }
+    RELEASE(decoder); done("released", 0);
 }
-void entry(void) { out = GetStdHandle(STD_OUTPUT_HANDLE); wic = factory(); run(); ExitProcess(42); }
+void entry(void) { out = GetStdHandle(STD_OUTPUT_HANDLE); wic = factory(); memory(5,1,0,0,"e"); guest(0,0,"after-load-bmp"); memory(5,0,1,0,"e"); guest(0,0,"after-meta-bmp"); ExitProcess(42); }

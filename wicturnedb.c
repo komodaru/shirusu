@@ -225,6 +225,8 @@ static inline void *clipped(const WICRECT *rect, HRESULT *hr) {
     *hr = CALL2(made, INITIALIZE, &source, rect);
     return made;
 }
+/* 向きを変えた写し (IWICBitmapSourceTransform) を持つ源と、呼び出しの記録。wicturned.c と wicturnedb.c と wicshrunk.h が使う。 */
+
 /* IWICBitmapSourceTransform を持つ源。 */
 static DWORD can_turn, shrink, other_format, supports_answer, copy_answer, size_answer;
 static FACE transform;
@@ -296,7 +298,10 @@ static HRESULT WINAPI tr_size(void *this, UINT *w, UINT *h) {
         *w = wide;
         *h = high;
     }
-    if (csize_over_w) { *w = csize_over_w; *h = csize_over_h; }
+    if (csize_over_w != 0) {
+        *w = csize_over_w;
+        *h = csize_over_h;
+    }
     return (HRESULT)csize_fail;
 }
 
@@ -344,7 +349,7 @@ static void start(DWORD format) {
 }
 
 
-static void tried(void *made, const char *name, const WICRECT *rect, UINT stride, UINT size, unsigned char *to) {
+__attribute__((unused)) static void tried(void *made, const char *name, const WICRECT *rect, UINT stride, UINT size, unsigned char *to) {
     put(name);
     fill(pixels, 0xcc, sizeof pixels);
     told("copy", CALL4(made, COPY_PIXELS, rect, stride, size, to));
@@ -368,154 +373,42 @@ static void closed(void *made) {
     ended();
 }
 
-static void scaled(const char *name, DWORD format, DWORD w, DWORD h, DWORD mode) {
-    void *made = NULL;
-    UINT a = 0, b = 0;
-    GUID got;
-    static const WICRECT part = {1, 2, 3, 2};
-    put(name); said("fmt", format); said("w", w); said("h", h); said("mode", mode);
-    CALL1(wic, NEW_SCALER, &made);
-    told("in", CALL4(made, 8, &source, w, h, mode));
-    said("refs", refs);
-    ended();
-    put("  got");
-    told("size", CALL2(made, GET_SIZE, &a, &b)); said("w", a); said("h", b);
-    told("format", CALL1(made, 4, &got)); put(" "); if (got.data1) put_format(&got);
-    ended();
-    {
-        WICRECT all = {0, 0, 0, 0};
-        all.w = (int)w; all.h = (int)h;
-        copied(made, &all, 100, 4096);
-        copied(made, &part, 100, 4096);
-    }
-    RELEASE(made);
-    put(" freed"); said("refs", refs); ended();
-}
-
-static void fresh(DWORD format, DWORD shrinks) {
-    start(format);
-    can_turn = 0xffffffffu;
-    shrink = shrinks;
-    csize_fail = 0;
-    csize_over_w = 0;
-    csize_over_h = 0;
-    other_format = 0;
-    copy_answer = 0;
-    supports_answer = 0;
-}
-
-static void init(const char *name, DWORD format, DWORD w, DWORD h, DWORD mode) {
-    void *made = NULL;
-    UINT a = 0, b = 0;
-    GUID got;
-    static const WICRECT part = {1, 1, 2, 2};
-    put(name); said("fmt", format); said("w", w); said("h", h); said("mode", mode);
-    CALL1(wic, NEW_SCALER, &made);
-    told("in", CALL4(made, 8, &source, w, h, mode));
-    said("refs", refs);
-    ended();
-    fail_at = NEVER; csize_fail = 0; supports_answer = 0; copy_answer = 0;
-    put("  got");
-    told("size", CALL2(made, GET_SIZE, &a, &b)); said("w", a); said("h", b);
-    got.data1 = 0;
-    told("format", CALL1(made, 4, &got)); put(" "); if (got.data1) put_format(&got);
-    ended();
-    copied(made, &part, 100, 4096);
-    put("  again"); told("in", CALL4(made, 8, &source, w, h, mode)); said("refs", refs); ended();
-    RELEASE(made);
-    put(" freed"); said("refs", refs); ended();
-}
-
-static void midway(const char *name, DWORD format, DWORD w, DWORD h, DWORD at_row, DWORD copies) {
-    void *made = NULL;
-    static const WICRECT all = {0, 0, 5, 8};
-    put(name); said("fmt", format); said("row", at_row);
-    CALL1(wic, NEW_SCALER, &made);
-    told("in", CALL4(made, 8, &source, w, h, 1));
-    ended();
-    copy_answer = ODD;
-    csize_over_h = 0;
-    skipped = 0;
-    put("  one");
-    fail_at = NEVER;
-    if (copies) { fail_at = FORMATTED; skipped = at_row; }
-    copied(made, &all, 100, 4096);
-    fail_at = NEVER; copy_answer = 0;
-    put("  two");
-    copied(made, &all, 100, 4096);
-    RELEASE(made);
-}
-
-static void direct(void) {
-    void *made = NULL, *palette = NULL;
-    UINT a = 0, b = 0;
-    DWORD dpi[4] = {0, 0, 0, 0};
-    GUID got;
-    static const WICRECT part = {1, 2, 3, 2}, outside = {6, 9, 4, 4}, negative = {0, 0, -1, 2};
-    fresh(F_BGR24, 1);
-    put("direct");
-    CALL1(wic, NEW_PALETTE, &palette);
-    CALL1(wic, NEW_SCALER, &made);
-    told("in", CALL4(made, 8, &source, 7, 10, 1));
-    ended();
-    put("res"); told("resolution", CALL2(made, 5, &dpi[0], &dpi[2])); said("x", dpi[1]); said("y", dpi[3]); ended();
-    put("resnull"); told("resolution", CALL2(made, 5, NULL, &dpi[2])); ended();
-    put("pal"); told("palette", CALL1(made, 6, palette)); ended();
-    put("palnull"); told("palette", CALL1(made, 6, NULL)); ended();
-    put("sizenull"); told("size", CALL2(made, GET_SIZE, NULL, &b)); ended();
-    put("fmtnull"); told("format", CALL1(made, 4, NULL)); ended();
-    put("nullrect"); copied(made, NULL, 100, 4096);
-    put("outside"); copied(made, &outside, 100, 4096);
-    put("negative"); copied(made, &negative, 100, 4096);
-    put("narrow"); copied(made, &part, 1, 4096);
-    put("short"); copied(made, &part, 100, 3);
-    put("nullout"); told("copy", CALL4(made, COPY_PIXELS, &part, 100, 4096, NULL)); ended();
-    put("fmtfail"); fail_at = FORMATTED; copied(made, &part, 100, 4096); fail_at = NEVER;
-    format_at = F_BGRA;
-    put("changed"); copied(made, &part, 100, 4096);
-    put("changedfmt"); told("format", CALL1(made, 4, &got)); put(" "); put_format(&got); ended();
-    format_at = F_BGR24;
-    RELEASE(made);
-    put(" freed"); said("refs", refs); ended();
-    RELEASE(palette);
-}
-
-static HRESULT WINAPI my_query3(void *this, const GUID *iid, void **got) {
-    return my_query(this, iid, got);
-}
-static const void *const plain_table[] = {my_query3, my_add2, my_release2, my_size, my_format, my_resolution, my_palette, my_copy};
+/* 向きを変えた写しを持つ源の上の向きの変換の、向きの指定の語と、画素を読む道に移るときの測定 (CI の windows-2025 で測った)。 */
 
 void entry(void) {
-    void *made = NULL, *palette = NULL;
-    UINT dpi = 0;
+    static const DWORD turns[] = {2, 3, 8, 16, 9, 11, 24, 4, 0x101, 0xffffffffu};
+    static const WICRECT part = {1, 2, 3, 2};
+    DWORD k;
+    void *made;
     out = GetStdHandle(STD_OUTPUT_HANDLE);
-    source.table = plain_table;
+    source.table = source2_table;
     transform.table = transform_table;
     wic = factory();
     wide = WIDE;
     high = HIGH;
-    fresh(F_BGR24, 0); init("ok", F_BGR24, 5, 8, 0);
-    fresh(F_BGR24, 0); init("zero", F_BGR24, 0, 8, 0);
-    fresh(F_BGR24, 0); init("badmode", F_BGR24, 5, 8, 9);
-    fresh(F_BGR24, 0); init("huge", F_BGR24, 0x40000000u, 8, 0);
-    fresh(F_BGR24, 0); fail_at = FORMATTED; skipped = 1; init("fmt1", F_BGR24, 5, 8, 0);
-    fresh(F_BGR24, 0); fail_at = SIZED; init("size0", F_BGR24, 5, 8, 0);
-    fresh(F_BGR565, 0); fail_at = SIZED; skipped = 1; init("size1", F_BGR565, 5, 8, 0);
-    fresh(F_IDX8, 0); fail_at = COLORED; init("pal", F_IDX8, 5, 8, 0);
-    source.table = source2_table;
-    fresh(F_BGR24, 0); can_turn = 0xffffffffu;
-    put("flipnulls");
-    CALL1(wic, NEW_PALETTE, &palette);
-    CALL1(wic, NEW_FLIP, &made);
-    told("in", CALL2(made, 8, &source, 1));
-    ended();
-    put("pal"); told("palette", CALL1(made, 6, palette)); ended();
-    put("palnull"); told("palette", CALL1(made, 6, NULL)); ended();
-    put("fmtnull"); told("format", CALL1(made, 4, NULL)); ended();
-    put("resnull"); told("resolution", CALL2(made, 5, NULL, &dpi)); ended();
-    put("sizenull"); told("size", CALL2(made, GET_SIZE, NULL, &dpi)); ended();
-    RELEASE(made);
-    RELEASE(palette);
+    for (k = 0; k < sizeof turns / sizeof turns[0]; k++) {
+        start(F_BGR24);
+        can_turn = 0xffffffffu;
+        put("opt"); said("turn", turns[k]);
+        made = opened(turns[k]);
+        tried(made, "part", &part, 100, 4096, pixels);
+        closed(made);
+    }
+    for (k = 0; k < 2; k++) {
+        start(F_BGR24);
+        can_turn = 0;
+        fail_at = FORMATTED;
+        put("fallfmt"); said("turn", k);
+        made = opened(k);
+        fail_at = NEVER;
+        closed(made);
+        start(F_BGR24);
+        can_turn = 0;
+        put("fallok"); said("turn", k);
+        made = opened(k);
+        tried(made, "after", &part, 100, 4096, pixels);
+        closed(made);
+    }
     RELEASE(wic);
     ExitProcess(42);
 }

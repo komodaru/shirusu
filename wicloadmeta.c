@@ -314,11 +314,11 @@ static void made(int early) {
 }
 
 static const DWORD reads[] = {10, 13, 14, 15, 16, 17, 21, 24};
-/* 移動の番号は、初めの読みの位置の問い合わせから並ぶ辺りを選ぶ。 */
-static const DWORD seeks[] = {44, 45, 47, 56, 57, 58};
+/* 移動の番号は、二度目の塊たどりの中身への移動と、初めの読みの位置の問い合わせから並ぶ辺りを選ぶ。 */
+static const DWORD seeks[] = {29, 31, 44, 45, 47, 56, 57, 58};
 
 void entry(void) {
-    DWORD n, k;
+    DWORD n;
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     wic = factory();
     load = 1;
@@ -340,5 +340,10 @@ void entry(void) {
         fail_seek = seeks[n];
         made(0);
     }
+    /* 画素より前の iCCP を OnDemand で開く。 */
+    load = 0;
+    head(files[3].name, "made", load);
+    reset(3);
+    made(0);
     ExitProcess(42);
 }

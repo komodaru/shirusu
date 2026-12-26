@@ -16,7 +16,16 @@ static const unsigned char small[] = {
 42,43,44,45,46,47,173,151,142,239,0,0,0,27,73,68,65,84,120,156,99,96,224,102,103,230,99,0,98,46,54,6,32,102,226,101,0,98,78,86,
 0,7,57,0,156,231,101,65,217,0,0,0,0,73,69,78,68,174,66,96,130,66,77,66,0,0,0,0,0,0,0,54,0,0,0,40,0,0,0,2,
 0,0,0,2,0,0,0,1,0,24,0,0,0,0,0,16,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,2,3,4,
-5,6,7,8,9,10,11,12,13,14,15,
+5,6,7,8,9,10,11,12,13,14,15,71,73,70,56,57,97,2,0,2,0,128,0,0,0,0,0,255,255,255,33,254,3,97,98,99,0,44,0,0,
+0,0,2,0,2,0,0,2,3,12,16,5,0,59,137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,5,0,0,0,4,8,3,
+0,0,0,113,237,5,114,0,0,0,27,73,68,65,84,120,156,99,96,224,102,103,230,99,0,98,46,54,6,32,102,226,101,0,98,78,86,0,7,57,
+0,156,231,101,65,217,0,0,0,9,116,69,88,116,84,105,116,108,101,0,97,98,99,252,154,121,237,0,0,0,48,80,76,84,69,0,1,2,3,4,
+5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,
+45,46,47,173,151,142,239,0,0,0,0,73,69,78,68,174,66,96,130,137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,5,0,
+0,0,4,8,3,0,0,0,113,237,5,114,0,0,0,5,73,68,65,84,120,156,99,96,224,253,222,80,125,0,0,0,22,73,68,65,84,102,103,230,
+99,0,98,46,54,6,32,102,226,101,0,98,78,86,0,7,57,0,156,161,233,78,197,0,0,0,48,80,76,84,69,0,1,2,3,4,5,6,7,8,
+9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,173,
+151,142,239,0,0,0,2,116,82,78,83,0,128,155,43,78,24,0,0,0,0,73,69,78,68,174,66,96,130,
 };
 static const struct { const char *name; DWORD size, wide, high; } files[] = {
 {"plain", 94, 5, 4},
@@ -25,8 +34,11 @@ static const struct { const char *name; DWORD size, wide, high; } files[] = {
 {"noplte", 84, 5, 4},
 {"pltefirst", 144, 5, 4},
 {"bmp", 70, 2, 2},
+{"gif", 43, 2, 2},
+{"between", 165, 5, 4},
+{"splitafter", 170, 5, 4},
 };
-#define FILES 6
+#define FILES 9
 static const GUID IID_STREAM = {0x0000000c, 0x0000, 0x0000, {0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}};
 typedef unsigned long long ULONGLONG;
 typedef struct { void *name; DWORD type; ULONGLONG size; DWORD rest[14]; } STAT;
@@ -148,4 +160,26 @@ static void guest(DWORD n, DWORD option, const char *what) {
     }
     RELEASE(decoder); done("released", 0);
 }
-void entry(void) { out = GetStdHandle(STD_OUTPUT_HANDLE); wic = factory(); memory(5,1,0,0,"e"); guest(0,0,"after-load-bmp"); memory(5,0,1,0,"e"); guest(0,0,"after-meta-bmp"); ExitProcess(42); }
+
+static const WCHAR title[] = L"/tEXt/{str=Title}";
+static void query(DWORD n, int how, const char *what) {
+    void *s = NULL, *decoder = NULL, *frame = NULL, *reader = NULL, *got = NULL; HRESULT hr; DWORD value[4] = {0, 0, 0, 0};
+    static const GUID blocks = {0xFEAA2A8D, 0xB3F3, 0x43E4, {0xB2, 0x5C, 0xD1, 0xDE, 0x99, 0x0A, 0x1A, 0xE1}};
+    put(what); put(" "); put(files[n].name);
+    CALL1(wic, NEW_STREAM, &s); CALL2(s, 16, small + offset(n), files[n].size);
+    hr = CALL4(wic, DECODER_STREAM, s, NULL, 0, &decoder); put(" make="); put_hex((DWORD)hr);
+    if (hr == 0) {
+        hr = CALL2(decoder, DECODER_FRAME, 0, &frame);
+        if (hr == 0) {
+            hr = CALL1(frame, FRAME_METADATA, &reader); put(" reader="); put_hex((DWORD)hr);
+            if (hr == 0 && how == 1) { hr = CALL2(reader, 5, title, value); put(" name="); put_hex((DWORD)hr); }
+            if (hr == 0 && how == 2) { hr = CALL1(reader, 6, &got); put(" enum="); put_hex((DWORD)hr); if (got) { void *first = NULL; ULONG count = 0; hr = CALL3(got, 3, 1, &first, &count); put(" next="); put_hex((DWORD)hr); RELEASE(got); } }
+            if (reader) RELEASE(reader);
+            if (how == 3) { got = NULL; hr = CALL2(frame, 0, &blocks, &got); put(" qi="); put_hex((DWORD)hr); if (got) { DWORD c = 0; hr = CALL1(got, 4, &c); put(" count="); put_hex(c); if (c) { void *one = NULL; hr = CALL2(got, 5, 0, &one); put(" at="); put_hex((DWORD)hr); if (one) RELEASE(one); } RELEASE(got); } }
+            RELEASE(frame);
+        }
+        RELEASE(decoder);
+    }
+    RELEASE(s); put("\r\n");
+}
+void entry(void) { out = GetStdHandle(STD_OUTPUT_HANDLE); wic = factory(); query(1,3,"j"); guest(0,0,"after-blocks"); ExitProcess(42); }

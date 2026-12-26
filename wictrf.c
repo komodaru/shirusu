@@ -226,7 +226,7 @@ static inline void *clipped(const WICRECT *rect, HRESULT *hr) {
     return made;
 }
 /* IWICBitmapSourceTransform を持つ源。 */
-static DWORD can_turn, shrink, other_format, turned_kind;
+static DWORD can_turn, shrink, other_format, supports_answer, copy_answer, size_answer;
 static FACE transform;
 
 static void said(const char *name, DWORD value) {
@@ -279,7 +279,7 @@ static HRESULT WINAPI tr_copy(void *this, const WICRECT *rect, UINT w, UINT h, G
             }
         }
     }
-    return 0;
+    return (HRESULT)copy_answer;
 }
 
 static HRESULT WINAPI tr_size(void *this, UINT *w, UINT *h) {
@@ -311,7 +311,7 @@ static HRESULT WINAPI tr_supports(void *this, DWORD turn, BOOL *yes) {
     say("t.supports:");
     number(turn);
     *yes = (can_turn >> turn) & 1;
-    return 0;
+    return (HRESULT)supports_answer;
 }
 
 static const void *const transform_table[] = {tr_query, tr_add, tr_release, tr_copy, tr_size, tr_format, tr_supports};
@@ -338,67 +338,92 @@ static void start(DWORD format) {
     answer = ODD;
 }
 
-static void looked(void *made) {
-    UINT w = 0, h = 0;
-    GUID format;
-    WICRECT rect = {0, 0, 0, 0}, part = {1, 2, 3, 2};
-    told("size", CALL2(made, GET_SIZE, &w, &h));
-    said("w", w);
-    said("h", h);
-    told("format", CALL1(made, 4, &format));
-    put(" ");
-    put_format(&format);
+
+static void tried(void *made, const char *name, const WICRECT *rect, UINT stride, UINT size, unsigned char *to) {
+    put(name);
+    fill(pixels, 0xcc, sizeof pixels);
+    told("copy", CALL4(made, COPY_PIXELS, rect, stride, size, to));
+    hashed();
     ended();
-    rect.w = (int)w;
-    rect.h = (int)h;
-    copied(made, &rect, 100, 4096);
-    copied(made, &part, 100, 4096);
 }
 
-static void one(DWORD kind, DWORD arg) {
+static void *opened(DWORD turn) {
     void *made = NULL;
-    start(F_BGR24);
-    put("case"); said("kind", kind); said("arg", arg); said("mask", can_turn); said("shrink", shrink);
-    if (kind == 0) { CALL1(wic, NEW_FLIP, &made); told("in", CALL2(made, 8, &source, arg)); }
-    if (kind == 1) { CALL1(wic, NEW_SCALER, &made); told("in", CALL4(made, 8, &source, arg, arg + 3, 0)); }
-    if (kind == 2) { CALL1(wic, NEW_CLIPPER, &made); { WICRECT cut = {2, 1, 9, 11}; told("in", CALL2(made, 8, &source, &cut)); } }
-    if (kind == 3) { CALL1(wic, NEW_CONVERTER, &made); told("in", CALL7(made, 8, &source, &formats[arg].guid, 0, NULL, 0, 0, 0)); }
-    if (kind == 4) told("in", CALL3(wic, NEW_BITMAP_SOURCE, &source, arg, &made));
+    CALL1(wic, NEW_FLIP, &made);
+    told("in", CALL2(made, 8, &source, turn));
     said("refs", refs);
     ended();
-    if (made) {
-        looked(made);
-        RELEASE(made);
-    }
+    return made;
+}
+
+static void closed(void *made) {
+    RELEASE(made);
     put(" freed");
     said("refs", refs);
     ended();
 }
 
 void entry(void) {
-    DWORD k;
+    static const WICRECT part = {1, 2, 3, 2}, outside = {12, 18, 4, 4}, empty = {0, 0, 0, 0}, negative = {0, 0, -1, 2};
+    DWORD k, turn;
+    void *made, *palette = NULL;
+    GUID got;
+    DWORD dpi[4] = {0, 0, 0, 0};
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     source.table = source2_table;
     transform.table = transform_table;
     wic = factory();
     wide = WIDE;
     high = HIGH;
-    for (k = 0; k < 2; k++) {
-        can_turn = k ? 0xffffffffu : 1;
-        shrink = k;
-        one(0, 0);
-        one(0, 1);
-        one(0, 2);
-        one(0, 8);
-        one(1, 13);
-        one(1, 7);
-        one(1, 5);
-        one(2, 0);
-        one(3, F_BGR24);
-        one(3, F_BGRA);
-        one(4, 0);
-        one(4, 2);
+    CALL1(wic, NEW_PALETTE, &palette);
+    for (turn = 0; turn < 2; turn++) {
+        can_turn = 0xffffffffu;
+        start(F_BGR24);
+        put("args"); said("turn", turn);
+        made = opened(turn);
+        put("res"); told("resolution", CALL2(made, 5, &dpi[0], &dpi[2])); said("x", dpi[1]); said("y", dpi[3]); ended();
+        put("pal"); told("palette", CALL1(made, 6, palette)); ended();
+        put("fmt"); told("format", CALL1(made, 4, &got)); ended();
+        tried(made, "null rect", NULL, 100, 4096, pixels);
+        tried(made, "part", &part, 100, 4096, pixels);
+        tried(made, "outside", &outside, 100, 4096, pixels);
+        tried(made, "empty", &empty, 100, 4096, pixels);
+        tried(made, "negative", &negative, 100, 4096, pixels);
+        tried(made, "narrow", &part, 1, 4096, pixels);
+        tried(made, "short", &part, 100, 10, pixels);
+        tried(made, "null out", &part, 100, 4096, NULL);
+        copy_answer = ODD;
+        tried(made, "copy fails", &part, 100, 4096, pixels);
+        copy_answer = 1;
+        tried(made, "copy false", &part, 100, 4096, pixels);
+        copy_answer = 0;
+        fail_at = FORMATTED;
+        tried(made, "format fails", &part, 100, 4096, pixels);
+        fail_at = NEVER;
+        format_at = F_BGRA;
+        tried(made, "format changed", &part, 100, 4096, pixels);
+        closed(made);
     }
+    for (turn = 0; turn < 2; turn++) {
+        for (k = 0; k < 5; k++) {
+            start(F_BGR24);
+            can_turn = 0xffffffffu;
+            supports_answer = 0;
+            put("fail"); said("turn", turn); said("k", k);
+            if (k == 0) supports_answer = ODD;
+            if (k == 1) supports_answer = 1;
+            if (k == 2) { fail_at = SIZED; }
+            if (k == 3) { fail_at = FORMATTED; }
+            if (k == 4) { can_turn = 0; fail_at = SIZED; }
+            made = opened(turn);
+            fail_at = NEVER;
+            supports_answer = 0;
+            tried(made, "after", &part, 100, 4096, pixels);
+            put("again"); told("in", CALL2(made, 8, &source, turn)); said("refs", refs); ended();
+            closed(made);
+        }
+    }
+    RELEASE(palette);
     RELEASE(wic);
     ExitProcess(42);
 }

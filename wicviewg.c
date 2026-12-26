@@ -282,10 +282,46 @@ static void unlock(void) {
 
 void entry(void) {
     static const DWORD kinds[] = {F_GRAY8, F_IDX4};
-    DWORD i, k;
+    static const DWORD stages[] = {QUERIED, SIZED, FORMATTED, RESOLVED, COLORED, COPIED};
+    DWORD i, k, step;
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     source.table = source_table;
     wic = factory();
+    for (i = 0; i < 2; i++) {
+        void *made, *palette = NULL;
+        DWORD w = 0, h = 0, x[2] = {0, 0}, y[2] = {0, 0};
+        start(kinds[i]);
+        put("getters"); made = lazy(0);
+        told("size", CALL2(made, GET_SIZE, &w, &h)); said("w", w); said("h", h);
+        told("resolution", CALL2(made, GET_RESOLUTION, x, y)); put(" "); put_hex(x[1]); put(" "); put_hex(y[1]);
+        told("size-null", CALL2(made, GET_SIZE, NULL, &h));
+        CALL1(wic, NEW_PALETTE, &palette);
+        told("palette", CALL1(made, COPY_PALETTE, palette));
+        said("refs", refs);
+        ended();
+        use(made);
+        use(made);
+        put("after"); told("size", CALL2(made, GET_SIZE, &w, &h)); told("resolution", CALL2(made, GET_RESOLUTION, x, y)); told("palette", CALL1(made, COPY_PALETTE, palette)); said("refs", refs); ended();
+        RELEASE(palette); RELEASE(made); put(" freed"); said("refs", refs); ended();
+        /* 写す矩形の外は、写す前に断るか */
+        start(kinds[i]);
+        put("outside"); made = lazy(0);
+        { WICRECT far = {100, 0, 1, 1}; copied(made, &far, 100, 4096); }
+        copied(made, NULL, 100, 4096);
+        { WICRECT full = {0, 0, WIDE, HIGH}; copied(made, &full, 1, 4096); copied(made, &full, 100, 1); }
+        RELEASE(made); put(" freed"); said("refs", refs); ended();
+        for (step = 0; step < 6; step++) {
+            start(kinds[i]);
+            put("fail"); said("stage", stages[step]); made = lazy(0);
+            ended();
+            fail_at = stages[step];
+            use(made);
+            fail_at = NEVER;
+            use(made);
+            use(made);
+            RELEASE(made); put(" freed"); said("refs", refs); ended();
+        }
+    }
     for (i = 0; i < 2; i++) for (k = 0; k < 14; k++) {
         void *made, *first = NULL;
         WICRECT full = {0, 0, WIDE, HIGH}, part = {1, 2, 4, 3}, outside = {12, 0, 4, 3}, empty = {0, 0, 0, 3}, far = {0, 0, 30, 3}, negative = {-1, 0, 4, 3};

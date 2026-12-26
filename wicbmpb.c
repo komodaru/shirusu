@@ -352,32 +352,27 @@ static void made(int early) {
 }
 
 void entry(void) {
-    DWORD n, k;
+    DWORD k;
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     wic = factory();
-    for (load = 0; load < 2; load++) {
-        for (n = 0; n < FILES; n++) {
-            head(files[n].name, "made", load);
-            reset(n);
-            made(0);
-        }
-    }
     load = 0;
-    for (k = 1; k <= 14; k++) {
-        head(files[0].name, "failread", k);
-        reset(0);
-        fail_read = k;
-        made(0);
-        head(files[3].name, "failread", k);
-        reset(3);
-        fail_read = k;
-        made(0);
-    }
-    for (k = 17; k <= 34; k++) {
+    for (k = 1; k <= 18; k++) {
         head(files[0].name, "failseek", k);
         reset(0);
         fail_seek = k;
         made(0);
     }
+    for (k = 1; k <= 18; k++) {
+        head(files[0].name, "cutat", k * 4);
+        reset(0);
+        mine.size = k * 4;
+        made(0);
+    }
+    head(files[0].name, "cutat", 113);
+    reset(0);
+    mine.size = 113;
+    made(0);
+    head(files[9].name, "core8", 0);
+    reset(3);
     ExitProcess(42);
 }

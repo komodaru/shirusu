@@ -161,7 +161,7 @@ static void guest(DWORD n, DWORD option, const char *what) {
     RELEASE(decoder); done("released", 0);
 }
 
-static const WCHAR title[] = L"/tEXt/{str=Title}";
+static const unsigned short title[] = L"/tEXt/{str=Title}";
 static void query(DWORD n, int how, const char *what) {
     void *s = NULL, *decoder = NULL, *frame = NULL, *reader = NULL, *got = NULL; HRESULT hr; DWORD value[4] = {0, 0, 0, 0};
     static const GUID blocks = {0xFEAA2A8D, 0xB3F3, 0x43E4, {0xB2, 0x5C, 0xD1, 0xDE, 0x99, 0x0A, 0x1A, 0xE1}};
@@ -173,7 +173,7 @@ static void query(DWORD n, int how, const char *what) {
         if (hr == 0) {
             hr = CALL1(frame, FRAME_METADATA, &reader); put(" reader="); put_hex((DWORD)hr);
             if (hr == 0 && how == 1) { hr = CALL2(reader, 5, title, value); put(" name="); put_hex((DWORD)hr); }
-            if (hr == 0 && how == 2) { hr = CALL1(reader, 6, &got); put(" enum="); put_hex((DWORD)hr); if (got) { void *first = NULL; ULONG count = 0; hr = CALL3(got, 3, 1, &first, &count); put(" next="); put_hex((DWORD)hr); RELEASE(got); } }
+            if (hr == 0 && how == 2) { hr = CALL1(reader, 6, &got); put(" enum="); put_hex((DWORD)hr); if (got) { void *first = NULL; DWORD count = 0; hr = CALL3(got, 3, 1, &first, &count); put(" next="); put_hex((DWORD)hr); RELEASE(got); } }
             if (reader) RELEASE(reader);
             if (how == 3) { got = NULL; hr = CALL2(frame, 0, &blocks, &got); put(" qi="); put_hex((DWORD)hr); if (got) { DWORD c = 0; hr = CALL1(got, 4, &c); put(" count="); put_hex(c); if (c) { void *one = NULL; hr = CALL2(got, 5, 0, &one); put(" at="); put_hex((DWORD)hr); if (one) RELEASE(one); } RELEASE(got); } }
             RELEASE(frame);

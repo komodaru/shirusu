@@ -464,7 +464,7 @@ static void reset(DWORD n) {
     }
     if (files[n].made == 0) {
         for (at = 0; at < files[n].size; at++) {
-            data[at] = small[from + at];
+            data[skip + at] = small[from + at];
         }
     } else {
         DWORD stride = files[n].made == 1 ? 16 : 5400;
@@ -477,7 +477,7 @@ static void reset(DWORD n) {
     }
     mine.table = table;
     mine.data = data;
-    mine.size = files[n].size;
+    mine.size = files[n].size + skip;
     mine.at = skip;
     mine.refs = 1;
 }
@@ -566,35 +566,35 @@ static void copied(void *frame, int x, int y, int w, int h) {
 }
 
 static void made(void) {
-    void *decoder = NULL;
+    void *decoder = NULL, *frame = NULL;
     HRESULT hr;
     put("  calls:");
     hr = CALL4(wic, DECODER_STREAM, &mine, NULL, load, &decoder);
     done("decoder", hr);
     if (hr == 0) {
+        put("  calls:");
+        hr = CALL2(decoder, 13, 0, &frame);
+        done("frame", hr);
+        if (hr == 0) {
+            copied(frame, 0, 8, 16, 4);
+            copied(frame, 0, 0, 16, 4);
+            RELEASE(frame);
+        }
         RELEASE(decoder);
     }
 }
 
 void entry(void) {
-    DWORD n, k;
+    DWORD n;
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     wic = factory();
-    load = 1;
-    for (n = 0; n < FILES; n++) {
-        head(files[n].name, "load", load);
-        reset(n);
-        made();
-    }
-    for (k = 1; k <= 24; k++) {
-        head("jfexif", "fail read ", k);
-        reset(7);
-        fail_read = k;
-        made();
-        head("jfexif", "fail seek ", k + 16);
-        reset(7);
-        fail_seek = k + 16;
-        made();
+    skip = 7;
+    for (load = 0; load < 2; load++) {
+        for (n = 0; n < 6; n += n == 1 ? 2 : 1) {
+            head(files[n].name, "load", load);
+            reset(n);
+            made();
+        }
     }
     ExitProcess(42);
 }

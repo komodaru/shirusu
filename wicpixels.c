@@ -1,7 +1,9 @@
 /*
  * ゲームの作った流れ (IStream) の PNG の画素の写し (CopyPixels) の測定: 写しごとの流れへの呼び出しの順と大きさ、答え、写した
- * 画素、流れの位置を書く。行を一つずつ写すとき、上の行へ戻るとき、流れの読みと移動が失敗するときも書く。ファイルはここで組み立てる
- * (中身を圧縮しない zlib の流れなので、画素の塊は大きい)。
+ * 画素、流れの位置を書く。行を一つずつ写すとき、上の行へ戻るとき、全体を二度写すときを書く。
+ */
+/*
+ * wicpixels と wicpixfail の、流れとファイルの組み立てと写し。
  */
 #include "wic.h"
 
@@ -272,9 +274,10 @@ static void closed(void *frame, void *decoder) {
     put("\r\n");
 }
 
-static void measured(const char *name, DWORD size, int failing) {
+
+
+static void measured(const char *name, DWORD size) {
     void *decoder = NULL, *frame;
-    DWORD k;
     int y;
     put(name);
     put(" rows\r\n");
@@ -296,33 +299,13 @@ static void measured(const char *name, DWORD size, int failing) {
     rows(frame, 0, HIGH);
     rows(frame, 0, HIGH);
     closed(frame, decoder);
-    for (k = failing; failing && k <= failing + 2; k++) {
-        put(name);
-        put(" failread");
-        num(k);
-        put("\r\n");
-        frame = opened(size, &decoder);
-        fail_read = k;
-        rows(frame, 0, HIGH);
-        rows(frame, 0, HIGH);
-        closed(frame, decoder);
-        put(name);
-        put(" failseek");
-        num(k);
-        put("\r\n");
-        frame = opened(size, &decoder);
-        fail_seek = k;
-        rows(frame, 0, HIGH);
-        rows(frame, 0, HIGH);
-        closed(frame, decoder);
-    }
 }
 
 void entry(void) {
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     wic = factory();
-    measured("one", build(60000, 0), 1);
-    measured("many", build(7000, 0), 3);
-    measured("laced", build(7000, 1), 0);
+    measured("one", build(60000, 0));
+    measured("many", build(7000, 0));
+    measured("laced", build(7000, 1));
     ExitProcess(42);
 }

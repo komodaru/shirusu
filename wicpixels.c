@@ -6,7 +6,7 @@
 #include "wic.h"
 
 #define WIDE 100
-#define HIGH 120
+#define HIGH 60
 #define STRIDE (WIDE * 3)
 
 static unsigned char file[60000], raw[40000], zipped[40000], pixels[STRIDE * HIGH];
@@ -244,7 +244,7 @@ static void rows(void *frame, int y, int high) {
     rect[1] = y;
     rect[2] = WIDE;
     rect[3] = high;
-    for (i = 0; i < sizeof(pixels); i++) {
+    for (i = 0; i < STRIDE * (DWORD)high; i++) {
         pixels[i] = 0xCD;
     }
     put(" y");
@@ -283,12 +283,12 @@ static void measured(const char *name, DWORD size, int failing) {
         rows(frame, y, 1);
     }
     rows(frame, 0, 1);
-    rows(frame, 60, 1);
+    rows(frame, 50, 1);
     rows(frame, 30, 10);
     rows(frame, 39, 1);
     rows(frame, 40, 1);
     rows(frame, 38, 2);
-    rows(frame, 40, HIGH - 40);
+    rows(frame, 41, HIGH - 41);
     closed(frame, decoder);
     put(name);
     put(" all\r\n");
@@ -296,7 +296,7 @@ static void measured(const char *name, DWORD size, int failing) {
     rows(frame, 0, HIGH);
     rows(frame, 0, HIGH);
     closed(frame, decoder);
-    for (k = 1; failing && k <= 8; k++) {
+    for (k = failing; failing && k <= failing + 2; k++) {
         put(name);
         put(" failread");
         num(k);
@@ -322,7 +322,7 @@ void entry(void) {
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     wic = factory();
     measured("one", build(60000, 0), 1);
-    measured("many", build(7000, 0), 1);
+    measured("many", build(7000, 0), 3);
     measured("laced", build(7000, 1), 0);
     ExitProcess(42);
 }

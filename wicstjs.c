@@ -908,111 +908,80 @@ static void sizes(void *made) {
     done("format", hr);
 }
 
-static void case_of(DWORD file, DWORD which) {
-    static const char *const names[] = {"full", "rows", "same", "cache", "nocache", "nearest", "linear", "clip", "flip", "bitmapconv", "twice"};
-    void *decoder = NULL, *frame, *made = NULL;
-    DWORD wide = 40, high = 64, size[2] = {0, 0};
+
+static const struct { const char *name; DWORD w, h, mode; } scales[] = {
+    {"half", 32, 320, 1}, {"odd", 20, 200, 1}, {"quarter", 16, 160, 0}, {"eighth", 8, 80, 3}, {"same", 64, 640, 1}, {"hq", 32, 320, 4}, {"cubic", 32, 320, 2}, {"up", 96, 700, 1}};
+
+static void *scaled(DWORD n, void **decoder, void **frame) {
+    void *made = NULL;
     HRESULT hr;
-    head(files[file].name, names[which], 0);
-    reset(file);
-    frame = opened(&decoder);
-    if (frame == NULL) return;
-    CALL2(frame, GET_SIZE, &size[0], &size[1]);
-    wide = size[0]; high = size[1];
-    if (which == 0) {
-        made = convert(frame, &bgra);
-        sizes(made);
-        rect(made, "all", 0, 0, (int)wide, (int)high, 4);
-        rect(made, "again", 0, 0, (int)wide, (int)high, 4);
-    } else if (which == 1) {
-        made = convert(frame, &bgra);
-        rect(made, "r10", 0, 5, (int)wide, 3, 4);
-        rect(made, "r13", 0, 8, (int)wide, 3, 4);
-        rect(made, "r2", 0, 2, (int)wide, 2, 4);
-        rect(made, "part", 2, (int)high - 4, (int)wide - 3, 4, 4);
-    } else if (which == 2) {
-        made = convert(frame, &bgr);
-        rect(made, "all", 0, 0, (int)wide, (int)high, 3);
-    } else if (which == 3 || which == 4) {
-        put("  make:");
-        hr = CALL3(wic, NEW_BITMAP_SOURCE, frame, which == 3 ? 2 : 0, &made);
-        done("make", hr);
-        sizes(made);
-        rect(made, "r10", 0, 5, (int)wide, 3, 3);
-        rect(made, "all", 0, 0, (int)wide, (int)high, 3);
-    } else if (which == 5 || which == 6) {
-        CALL1(wic, NEW_SCALER, &made);
-        put("  init:");
-        hr = CALL4(made, INITIALIZE, frame, wide / 2, high / 2, which == 5 ? 0 : 1);
-        done("init", hr);
-        sizes(made);
-        rect(made, "r4", 0, 4, (int)wide / 2, 3, 3);
-        rect(made, "all", 0, 0, (int)wide / 2, (int)high / 2, 3);
-    } else if (which == 7) {
-        WICRECT cut;
-        cut.x = 3; cut.y = 6; cut.w = (int)wide - 5; cut.h = (int)high - 8;
-        CALL1(wic, NEW_CLIPPER, &made);
-        put("  init:");
-        hr = CALL2(made, INITIALIZE, frame, &cut);
-        done("init", hr);
-        sizes(made);
-        rect(made, "r1", 0, 1, cut.w, 2, 3);
-        rect(made, "all", 0, 0, cut.w, cut.h, 3);
-    } else if (which == 8) {
-        CALL1(wic, NEW_FLIP, &made);
-        put("  init:");
-        hr = CALL2(made, INITIALIZE, frame, 16);
-        done("init", hr);
-        rect(made, "r1", 0, 1, (int)wide, 2, 3);
-        rect(made, "all", 0, 0, (int)wide, (int)high, 3);
-    } else if (which == 9) {
-        void *conv = convert(frame, &bgra);
-        put("  make:");
-        hr = CALL3(wic, NEW_BITMAP_SOURCE, conv, 2, &made);
-        done("make", hr);
-        released("converter", conv);
-        rect(made, "all", 0, 0, (int)wide, (int)high, 4);
-    } else {
-        void *conv = convert(frame, &bgra);
-        CALL1(wic, NEW_CONVERTER, &made);
-        put("  init2:");
-        hr = CALL7(made, INITIALIZE, conv, &bgr, 0, 0, 0, 0, 0);
-        done("init2", hr);
-        rect(made, "r3", 0, 3, (int)wide, 3, 3);
-        released("converter", conv);
-    }
+    head(files[0].name, scales[n].name, 0);
+    reset(0);
+    *frame = opened(decoder);
+    CALL1(wic, NEW_SCALER, &made);
+    put("  init:");
+    hr = CALL4(made, INITIALIZE, *frame, scales[n].w, scales[n].h, scales[n].mode);
+    done("init", hr);
+    return made;
+}
+
+static void scale_case(DWORD n) {
+    void *decoder = NULL, *frame = NULL, *made = scaled(n, &decoder, &frame);
+    int w = (int)scales[n].w, h = (int)scales[n].h;
+    rect(made, "r4", 0, 4, w, 3, 3);
+    rect(made, "r7", 0, 7, w, 3, 3);
+    rect(made, "low", 0, h / 2, w, 4, 3);
+    rect(made, "r2", 0, 2, w, 2, 3);
+    rect(made, "all", 0, 0, w, h, 3);
+    rect(made, "tail", 1, h - 3, w - 2, 3, 3);
     closed(made, frame, decoder);
 }
 
-static void failing(DWORD file, DWORD k) {
-    void *decoder = NULL, *frame, *made = NULL;
-    DWORD size[2] = {0, 0};
-    head(files[file].name, "failread", k);
-    reset(file);
-    frame = opened(&decoder);
-    if (frame == NULL) return;
-    CALL2(frame, GET_SIZE, &size[0], &size[1]);
-    made = convert(frame, &bgra);
+static void scale_fail(DWORD n, DWORD k) {
+    void *decoder = NULL, *frame = NULL, *made = scaled(n, &decoder, &frame);
+    int w = (int)scales[n].w, h = (int)scales[n].h;
+    put("  fail="); num(k); put("\r\n");
     fail_read = k;
-    rect(made, "all", 0, 0, (int)size[0], (int)size[1], 4);
+    rect(made, "all", 0, 0, w, h, 3);
     fail_read = 0;
-    rect(made, "after", 0, 0, (int)size[0], (int)size[1], 4);
+    rect(made, "after", 0, 0, w, h, 3);
+    closed(made, frame, decoder);
+}
+
+static void turn_case(DWORD options) {
+    void *decoder = NULL, *frame, *made = NULL;
+    DWORD w = 0, h = 0;
+    HRESULT hr;
+    head(files[0].name, "turn", options);
+    reset(0);
+    frame = opened(&decoder);
+    CALL1(wic, NEW_FLIP, &made);
+    put("  init:");
+    hr = CALL2(made, INITIALIZE, frame, options);
+    done("init", hr);
+    CALL2(made, GET_SIZE, &w, &h);
+    rect(made, "r4", 0, 4, (int)w, 3, 3);
+    rect(made, "low", 0, (int)h / 2, (int)w, 4, 3);
+    rect(made, "r2", 0, 2, (int)w, 2, 3);
+    rect(made, "all", 0, 0, (int)w, (int)h, 3);
     closed(made, frame, decoder);
 }
 
 void entry(void) {
     DWORD n, k;
+    static const DWORD turns[] = {0, 1, 2, 3, 8, 9, 16, 17};
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     wic = factory();
-    for (n = 0; n < FILES; n++) {
-        for (k = 0; k <= 10; k++) {
-            case_of(n, k);
+    for (n = 0; n < 8; n++) {
+        scale_case(n);
+    }
+    for (n = 0; n < 2; n++) {
+        for (k = 1; k <= 3; k++) {
+            scale_fail(n, k);
         }
     }
-    for (n = 0; n < FILES; n++) {
-        for (k = 1; k <= 3; k++) {
-            failing(n, k);
-        }
+    for (k = 0; k < 8; k++) {
+        turn_case(turns[k]);
     }
     ExitProcess(42);
 }

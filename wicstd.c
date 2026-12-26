@@ -279,25 +279,17 @@ void entry(void) {
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     source.table = source_table;
     wic = factory();
-    for (i = 0; i < 7; i++) for (p = 0; p < 2; p++) {
-        void *under, *mid = NULL, *made = NULL;
-        DWORD turn = i == 1 ? 1 : i == 2 ? 2 : i == 3 ? 8 : i == 4 ? 16 : 0;
-        WICRECT cut = {2, 1, 9, 11};
+    for (i = 0; i < 2; i++) for (p = 0; p < 2; p++) {
+        void *under, *made = NULL;
         start(F_GRAY8);
-        put("view"); said("outer", i); said("partial", p);
+        put("dither"); said("kind", i); said("partial", p);
         under = inner(6);
-        if (i == 0) { CALL1(wic, NEW_CONVERTER, &made); told("out", CALL7(made, 8, under, &formats[F_BGRA].guid, 0, NULL, 0, 0, 0)); }
-        if (i >= 1 && i <= 4) { CALL1(wic, NEW_FLIP, &made); told("out", CALL2(made, 8, under, turn)); }
-        if (i == 5) { CALL1(wic, NEW_CONVERTER, &made); told("out", CALL7(made, 8, under, &formats[F_GRAY8].guid, 0, NULL, 0, 0, 0)); }
-        if (i == 6) {
-            CALL1(wic, NEW_CLIPPER, &mid); told("mid", CALL2(mid, 8, under, &cut));
-            CALL1(wic, NEW_CONVERTER, &made); told("out", CALL7(made, 8, mid, &formats[F_BGRA].guid, 0, NULL, 0, 0, 0));
-        }
+        CALL1(wic, NEW_CONVERTER, &made);
+        told("out", CALL7(made, 8, under, &formats[F_BW].guid, i ? 8 : 1, NULL, 0, 0, 2));
         look(made, p);
         put(" again");
         look(made, p);
         RELEASE(made);
-        if (mid) RELEASE(mid);
         RELEASE(under);
         put(" freed"); said("refs", refs); ended();
     }

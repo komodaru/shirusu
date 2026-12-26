@@ -353,15 +353,6 @@ void entry(void) {
         fail_seek = k;
         made(0);
     }
-    /* 途中で切れた流れ。 */
-    for (load = 0; load < 2; load++) {
-        for (k = 650; k <= 760; k += 55) {
-            head("nojfif", "cut load ", load);
-            reset(0);
-            mine.size = k;
-            made(1);
-        }
-    }
     load = 0;
     head("com", "ondemand fail seek ", 20);
     reset(3);

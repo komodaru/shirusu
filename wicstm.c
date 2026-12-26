@@ -273,8 +273,8 @@ static void stacked_more(void) {
         under = inner(i);
         if (o == 0) {
             CALL1(wic, NEW_PALETTE, &made);
-            told("out", CALL3(made, 6, under, 16, 0));
-            CALL3(made, 7, 256, colors, &got);
+            told("out", CALL3(made, PALETTE_BITMAP, under, 16, 0));
+            CALL3(made, PALETTE_COLORS, 256, colors, &got);
             for (k = 0; k < got; k++) sum = sum * 31 + colors[k];
             said("got", got); said("sum", sum); ended();
         } else {

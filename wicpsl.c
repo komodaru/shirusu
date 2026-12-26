@@ -162,6 +162,7 @@ static const void *const table[] = {st_query, st_add, st_release, st_read, st_ot
                                     st_other, st_other, st_other, st_other, st_other, st_stat, st_other};
 
 static void reset(DWORD n) {
+    fail_read = fail_seek = 0;
     DWORD i, at = 0;
     for (i = 0; i < n; i++) {
         at += files[i].size;

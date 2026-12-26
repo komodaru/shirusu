@@ -326,7 +326,10 @@ static HRESULT WINAPI my_query2(void *this, const GUID *iid, void **got) {
     return my_query(this, iid, got);
 }
 
-static const void *const source2_table[] = {my_query2, my_add, my_release, my_size, my_format, my_resolution, my_palette, my_copy};
+static DWORD WINAPI my_add2(void *this) { say("s.addref"); return my_add(this); }
+static DWORD WINAPI my_release2(void *this) { say("s.release"); return my_release(this); }
+
+static const void *const source2_table[] = {my_query2, my_add2, my_release2, my_size, my_format, my_resolution, my_palette, my_copy};
 
 static void start(DWORD format) {
     format_at = format;

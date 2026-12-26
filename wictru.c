@@ -404,29 +404,78 @@ static void fresh(DWORD format, DWORD shrinks) {
     supports_answer = 0;
 }
 
+static void init(const char *name, DWORD format, DWORD w, DWORD h, DWORD mode) {
+    void *made = NULL;
+    UINT a = 0, b = 0;
+    GUID got;
+    static const WICRECT part = {1, 1, 2, 2};
+    put(name); said("fmt", format); said("w", w); said("h", h); said("mode", mode);
+    CALL1(wic, NEW_SCALER, &made);
+    told("in", CALL4(made, 8, &source, w, h, mode));
+    said("refs", refs);
+    ended();
+    fail_at = NEVER; csize_fail = 0; supports_answer = 0; copy_answer = 0;
+    put("  got");
+    told("size", CALL2(made, GET_SIZE, &a, &b)); said("w", a); said("h", b);
+    got.data1 = 0;
+    told("format", CALL1(made, 4, &got)); put(" "); if (got.data1) put_format(&got);
+    ended();
+    copied(made, &part, 100, 4096);
+    put("  again"); told("in", CALL4(made, 8, &source, w, h, mode)); said("refs", refs); ended();
+    RELEASE(made);
+    put(" freed"); said("refs", refs); ended();
+}
+
+static void midway(const char *name, DWORD format, DWORD w, DWORD h, DWORD at_row, DWORD copies) {
+    void *made = NULL;
+    static const WICRECT all = {0, 0, 5, 8};
+    put(name); said("fmt", format); said("row", at_row);
+    CALL1(wic, NEW_SCALER, &made);
+    told("in", CALL4(made, 8, &source, w, h, 1));
+    ended();
+    copy_answer = ODD;
+    csize_over_h = 0;
+    skipped = 0;
+    put("  one");
+    fail_at = NEVER;
+    if (copies) { fail_at = FORMATTED; skipped = at_row; }
+    copied(made, &all, 100, 4096);
+    fail_at = NEVER; copy_answer = 0;
+    put("  two");
+    copied(made, &all, 100, 4096);
+    RELEASE(made);
+}
+
 void entry(void) {
-    static const DWORD kinds[] = {F_BGR24, F_GRAY8, F_BGRA, F_BGR565, F_GRAY16};
-    DWORD k, s;
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     source.table = source2_table;
     transform.table = transform_table;
     wic = factory();
     wide = WIDE;
     high = HIGH;
-    for (k = 0; k < 5; k++) {
-        for (s = 0; s < 2; s++) {
-            fresh(kinds[k], s);
-            scaled("down", kinds[k], 5, 8, 0);
-        }
-    }
-    for (s = 0; s < 2; s++) {
-        fresh(F_BGR24, s);
-        scaled("same", F_BGR24, 13, 19, 1);
-        fresh(F_BGR24, s);
-        scaled("up", F_BGR24, 20, 30, 1);
-        fresh(F_BGR24, s);
-        scaled("half", F_BGR24, 7, 10, 2);
-    }
+    fresh(F_BGR24, 0); init("zerow", F_BGR24, 0, 8, 0);
+    fresh(F_BGR24, 0); init("zeroh", F_BGR24, 5, 0, 0);
+    fresh(F_BGR24, 0); init("badmode", F_BGR24, 5, 8, 9);
+    fresh(F_BGR24, 1); init("badmode_direct", F_BGR24, 7, 10, 9);
+    fresh(F_BGR24, 0); init("huge", F_BGR24, 0x40000000u, 8, 0);
+    fresh(F_BGR24, 0); csize_fail = ODD; init("csizefail", F_BGR24, 5, 8, 0);
+    fresh(F_BGR24, 0); csize_fail = 1; init("csizefalse", F_BGR24, 5, 8, 0);
+    fresh(F_BGR24, 0); csize_over_w = 5; csize_over_h = 19; init("csizehalf", F_BGR24, 5, 8, 0);
+    fresh(F_BGR24, 0); csize_over_w = 26; csize_over_h = 38; init("csizebig", F_BGR24, 5, 8, 0);
+    fresh(F_BGR24, 0); csize_over_w = 3; csize_over_h = 4; init("csizesmall", F_BGR24, 5, 8, 0);
+    fresh(F_BGR24, 0); csize_over_w = 0; csize_over_h = 4; init("csizezero", F_BGR24, 5, 8, 0);
+    fresh(F_BGR24, 0); fail_at = FORMATTED; init("fmt0", F_BGR24, 5, 8, 0);
+    fresh(F_BGR24, 0); fail_at = FORMATTED; skipped = 1; init("fmt1", F_BGR24, 5, 8, 0);
+    fresh(F_BGR24, 0); fail_at = FORMATTED; skipped = 2; init("fmt2", F_BGR24, 5, 8, 0);
+    fresh(F_BGR565, 0); fail_at = FORMATTED; skipped = 3; init("fmt3", F_BGR565, 5, 8, 0);
+    fresh(F_BGR24, 1); fail_at = FORMATTED; init("fmt0direct", F_BGR24, 7, 10, 0);
+    fresh(F_IDX8, 0); init("index", F_IDX8, 5, 8, 0);
+    fresh(F_IDX8, 1); init("index_direct", F_IDX8, 7, 10, 0);
+    fresh(F_BGR24, 0); other_format = 1; init("otherfmt", F_BGR24, 5, 8, 0);
+    fresh(F_BGR24, 0); can_turn = 0; init("nosupport", F_BGR24, 5, 8, 0);
+    fresh(F_BGR24, 1); midway("copyfail", F_BGR24, 7, 10, 0, 0);
+    fresh(F_BGR24, 0); midway("rowfail0", F_BGR24, 5, 8, 0, 1);
+    fresh(F_BGR24, 0); midway("rowfail2", F_BGR24, 5, 8, 2, 1);
     RELEASE(wic);
     ExitProcess(42);
 }

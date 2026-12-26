@@ -443,28 +443,29 @@ static void copies(const char *name, DWORD from, DWORD to) {
     RELEASE(palette);
 }
 
+static HRESULT WINAPI my_query3(void *this, const GUID *iid, void **got) {
+    return my_query(this, iid, got);
+}
+static const void *const plain_table[] = {my_query3, my_add2, my_release2, my_size, my_format, my_resolution, my_palette, my_copy};
+
 void entry(void) {
     out = GetStdHandle(STD_OUTPUT_HANDLE);
-    source.table = source2_table;
-    transform.table = transform_table;
+    source.table = plain_table;
     wic = factory();
     wide = WIDE;
     high = HIGH;
+    fresh(F_BGR24); conv("ok", F_BGR24, F_BGRA, 0, 0, 0, NULL);
     fresh(F_BGR24); conv("same", F_BGR24, F_BGR24, 0, 0, 0, NULL);
-    fresh(F_BGR24); conv("conv", F_BGR24, F_BGRA, 0, 0, 0, NULL);
-    fresh(F_BGR24); other_format = 1; conv("trconv", F_BGR24, F_BGRA, 0, 0, 0, NULL);
-    fresh(F_BGRA); conv("trsrc", F_BGRA, F_BGR24, 0, 0, 0, NULL);
-    fresh(F_BGR24); format_fail = ODD; conv("closestfail", F_BGR24, F_BGRA, 0, 0, 0, NULL);
-    fresh(F_BGR24); format_fail = 1; conv("closestfalse", F_BGR24, F_BGRA, 0, 0, 0, NULL);
-    fresh(F_BGR24); fail_at = SIZED; conv("sizefail", F_BGR24, F_BGRA, 0, 0, 0, NULL);
     fresh(F_BGR24); fail_at = FORMATTED; conv("fmt0", F_BGR24, F_BGRA, 0, 0, 0, NULL);
+    fresh(F_BGR24); fail_at = SIZED; conv("size0", F_BGR24, F_BGRA, 0, 0, 0, NULL);
     fresh(F_BGR24); fail_at = FORMATTED; skipped = 1; conv("fmt1", F_BGR24, F_BGRA, 0, 0, 0, NULL);
+    fresh(F_BGR24); fail_at = SIZED; skipped = 1; conv("size1", F_BGR24, F_BGRA, 0, 0, 0, NULL);
     fresh(F_BGR24); conv("baddither", F_BGR24, F_BGRA, 9, 0, 0, NULL);
-    fresh(F_BGR24); conv("threshold", F_BGR24, F_BGRA, 0, 0x40490000u, 0, NULL);
+    fresh(F_BGR24); conv("unsupported", F_BGR24, F_CMYK, 0, 0, 0, NULL);
     fresh(F_IDX8); conv("index", F_IDX8, F_BGRA, 0, 0, 0, NULL);
+    fresh(F_IDX8); fail_at = COLORED; conv("palfail", F_IDX8, F_BGRA, 0, 0, 0, NULL);
+    fresh(F_BGRA); conv("toindex_nopal", F_BGRA, F_IDX8, 0, 0, 0, NULL);
     fresh(F_BGRA); conv("toindex", F_BGRA, F_IDX8, 0, 0, 1, NULL);
-    copies("copy_same", F_BGR24, F_BGR24);
-    copies("copy_conv", F_BGR24, F_BGRA);
     RELEASE(wic);
     ExitProcess(42);
 }

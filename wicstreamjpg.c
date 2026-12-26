@@ -1731,7 +1731,7 @@ static void head(const char *name, const char *how, DWORD k) {
 
 /* 絵の行 `y` から `h` 行を写して、写した後の置き場の和を書く。 */
 static void copied(void *frame, int y, int w, int h) {
-    static unsigned char p[40000];
+    static __declspec(align(4)) unsigned char p[40000];
     int rect[4] = {0, y, w, h};
     DWORD i, sum = 2166136261u;
     HRESULT hr;
@@ -1744,8 +1744,8 @@ static void copied(void *frame, int y, int w, int h) {
     num((DWORD)h);
     put(":");
     hr = CALL4(frame, COPY_PIXELS, rect, (DWORD)w * 4, sizeof(p), p);
-    for (i = 0; i < (DWORD)(w * 4 * h); i++) {
-        sum = (sum ^ p[i]) * 16777619u;
+    for (i = 0; i < (DWORD)(w * h); i++) {
+        sum = (sum ^ ((const DWORD *)p)[i]) * 16777619u;
     }
     put(" sum=");
     put_hex(sum);

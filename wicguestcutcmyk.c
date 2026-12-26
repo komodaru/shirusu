@@ -225,6 +225,8 @@ static inline void *clipped(const WICRECT *rect, HRESULT *hr) {
     *hr = CALL2(made, INITIALIZE, &source, rect);
     return made;
 }
+/* ゲストの作った源の色からパレットを選んで変える測定の、共通の関数。 */
+
 
 static void said(const char *name, DWORD value) {
     put(" ");
@@ -267,13 +269,39 @@ static void one(const char *name, DWORD to, DWORD dither, DWORD high_word, DWORD
     ended();
 }
 
-void entry(void) {
-    DWORD k;
+static void opened(void) {
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     source.table = source_table;
     wic = factory();
     wide = WIDE;
     high = HIGH;
+}
+
+/* CMYK の源と、しきい値と種類の組の測定。 */
+
+void entry(void) {
+    DWORD k;
+    opened();
+    start(F_CMYK);
+    one("cmyk fixed", F_IDX8, 0, 0, 3);
+    start(F_CMYK);
+    one("cmyk bgr24", F_BGR24, 0, 0, 0);
+    start(F_CMYK);
+    one("cmyk clear", F_IDX8, 0, 0x40490000, 1);
+    start(F_CMYK);
+    fail_at = RESOLVED;
+    one("cmyk resolution fails", F_IDX8, 0, 0, 1);
+    start(F_BGR24);
+    one("bgr24 clear", F_IDX8, 0, 0x40490000, 1);
+    start(F_IDX4);
+    one("idx4 clear", F_IDX8, 0, 0x40490000, 1);
+    start(F_BGR24);
+    fail_at = RESOLVED;
+    one("bgr24 resolution fails", F_IDX8, 0, 0, 1);
+    start(F_GRAY8);
+    one("kind9", F_IDX8, 0, 0, 40);
+    start(F_GRAY8);
+    one("bad dither", F_IDX8, 99, 0, 1);
     start(F_GRAY8);
     one("fixed clear", F_IDX8, 0, 0x40490000, 3);
     start(F_GRAY8);

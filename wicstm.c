@@ -261,38 +261,47 @@ static void *inner(DWORD kind) {
 }
 
 
-static void look(void *made, DWORD partial) {
-    UINT w = 0, h = 0;
-    WICRECT rect = {0, 0, 0, 0};
-    told("size", CALL2(made, GET_SIZE, &w, &h));
-    said("w", w);
-    said("h", h);
-    rect.w = (int)w;
-    rect.h = (int)h;
-    if (partial) { rect.x = 1; rect.y = 2; rect.w = 3; rect.h = 4; }
-    ended();
-    copied(made, &rect, 100, 4096);
+static void stacked_more(void) {
+    DWORD i, o;
+    for (i = 0; i < 7; i++) for (o = 0; o < 3; o++) {
+        void *under, *made = NULL;
+        UINT w = 0, h = 0, got = 0, k, sum = 0;
+        DWORD colors[256];
+        WICRECT rect = {2, 1, 5, 4}, all = {0, 0, 0, 0};
+        start(F_GRAY8);
+        put("more"); said("inner", i); said("outer", o);
+        under = inner(i);
+        if (o == 0) {
+            CALL1(wic, NEW_PALETTE, &made);
+            told("out", CALL3(made, 6, under, 16, 0));
+            CALL3(made, 7, 256, colors, &got);
+            for (k = 0; k < got; k++) sum = sum * 31 + colors[k];
+            said("got", got); said("sum", sum); ended();
+        } else {
+            if (o == 1) told("out", CALL6(wic, NEW_BITMAP_RECT, under, 2, 1, 5, 4, &made));
+            else {
+                CALL1(wic, NEW_CONVERTER, &made);
+                told("out", CALL7(made, 8, under, &formats[F_IDX8].guid, 0, NULL, 0, 0, 1));
+            }
+            if (made) {
+                told("size", CALL2(made, GET_SIZE, &w, &h));
+                said("w", w); said("h", h);
+                all.w = (int)w; all.h = (int)h;
+                ended();
+                copied(made, &all, 100, 4096);
+            } else ended();
+        }
+        if (made) RELEASE(made);
+        if (under) RELEASE(under);
+        put(" freed"); said("refs", refs); ended();
+    }
 }
 
 void entry(void) {
-    DWORD i, p;
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     source.table = source_table;
     wic = factory();
-    for (i = 0; i < 2; i++) for (p = 0; p < 2; p++) {
-        void *under, *made = NULL;
-        start(F_GRAY8);
-        put("dither"); said("kind", i); said("partial", p);
-        under = inner(6);
-        CALL1(wic, NEW_CONVERTER, &made);
-        told("out", CALL7(made, 8, under, &formats[F_BW].guid, i ? 8 : 1, NULL, 0, 0, 2));
-        look(made, p);
-        put(" again");
-        look(made, p);
-        RELEASE(made);
-        RELEASE(under);
-        put(" freed"); said("refs", refs); ended();
-    }
+    stacked_more();
     RELEASE(wic);
     ExitProcess(42);
 }

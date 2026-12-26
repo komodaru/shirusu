@@ -851,7 +851,7 @@ static void released(const char *what, void *object) {
 
 static const GUID bgra = {0x6fddc324, 0x4e03, 0x4bfe, {0xb1, 0x85, 0x3d, 0x77, 0x76, 0x8d, 0xc9, 0x0f}};
 static const GUID bgr = {0x6fddc324, 0x4e03, 0x4bfe, {0xb1, 0x85, 0x3d, 0x77, 0x76, 0x8d, 0xc9, 0x0c}};
-static unsigned char pixels[64 * 640 * 4];
+static unsigned char pixels[96 * 700 * 4];
 
 static void rect(void *source, const char *what, int x, int y, int w, int h, DWORD unit) {
     WICRECT r;
@@ -910,7 +910,7 @@ static void sizes(void *made) {
 
 
 static const struct { const char *name; DWORD w, h, mode; } scales[] = {
-    {"half", 32, 320, 1}, {"odd", 20, 200, 1}, {"quarter", 16, 160, 0}, {"eighth", 8, 80, 3}, {"same", 64, 640, 1}, {"hq", 32, 320, 4}, {"cubic", 32, 320, 2}, {"up", 96, 700, 1}};
+    {"half", 32, 320, 1}, {"odd", 20, 200, 1}, {"up", 96, 700, 1}, {"upn", 64, 700, 0}, {"mid", 40, 400, 1}, {"midn", 40, 400, 0}, {"wide", 96, 320, 1}, {"midc", 48, 480, 3}};
 
 static void *scaled(DWORD n, void **decoder, void **frame) {
     void *made = NULL;

@@ -4061,7 +4061,7 @@ typedef struct { const void *const *table; const unsigned char *data; DWORD size
 static MINE mine;
 static DWORD fail_read, fail_seek, short_read, short_by, zero_read, told_more, told_less, ref_log;
 static char last[64], line[64];
-static DWORD times, length;
+static DWORD times, used_len;
 static void num(DWORD value) {
     char text[12]; int at = 11; text[at] = 0;
     do { text[--at] = (char)('0' + value % 10); value /= 10; } while (value != 0);
@@ -4073,7 +4073,7 @@ static void flush(void) {
     if (times > 1) { put("*"); num(times); }
     times = 0;
 }
-static void add(const char *s) { while (*s && length < 63) line[length++] = *s++; line[length] = 0; }
+static void add(const char *s) { while (*s && used_len < 63) line[used_len++] = *s++; line[used_len] = 0; }
 static void addn(DWORD value) {
     char text[12]; int at = 11; text[at] = 0;
     do { text[--at] = (char)('0' + value % 10); value /= 10; } while (value != 0);
@@ -4082,8 +4082,8 @@ static void addn(DWORD value) {
 static void end(void) {
     DWORD i = 0; while (line[i] && line[i] == last[i]) i++;
     if (times != 0 && line[i] == 0 && last[i] == 0) times++;
-    else { flush(); for (i = 0; i <= length; i++) last[i] = line[i]; times = 1; }
-    length = 0; line[0] = 0;
+    else { flush(); for (i = 0; i <= used_len; i++) last[i] = line[i]; times = 1; }
+    used_len = 0; line[0] = 0;
 }
 static void say(const char *name) { add(name); end(); }
 static HRESULT WINAPI st_query(MINE *this, const GUID *iid, void **got) {

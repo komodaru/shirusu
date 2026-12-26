@@ -225,8 +225,6 @@ static inline void *clipped(const WICRECT *rect, HRESULT *hr) {
     *hr = CALL2(made, INITIALIZE, &source, rect);
     return made;
 }
-#define FROM 4
-#define TO 7
 /* ゲストの作った源の上の物の上に、切り抜き・向き・大きさ・形式の変換・写しを重ねたときの測定。 */
 
 static void said(const char *name, DWORD value) {
@@ -262,47 +260,35 @@ static void *inner(DWORD kind) {
     return made;
 }
 
-static void outer(DWORD kind, void *under) {
-    void *made = NULL;
-    UINT w = 0, h = 0;
-    GUID format;
-    WICRECT cut = {2, 1, 5, 6}, rect = {0, 0, 0, 0};
-    if (kind == 0) { CALL1(wic, NEW_CLIPPER, &made); told("out", CALL2(made, 8, under, &cut)); }
-    if (kind == 1) { CALL1(wic, NEW_FLIP, &made); told("out", CALL2(made, 8, under, 1)); }
-    if (kind == 2) { CALL1(wic, NEW_SCALER, &made); told("out", CALL4(made, 8, under, 5, 4, 0)); }
-    if (kind == 3) { CALL1(wic, NEW_CONVERTER, &made); told("out", CALL7(made, 8, under, &formats[F_BGRA].guid, 0, NULL, 0, 0, 0)); }
-    if (kind == 4) told("out", CALL3(wic, NEW_BITMAP_SOURCE, under, 2, &made));
-    if (kind == 5) { told("out", CALL3(wic, NEW_BITMAP_SOURCE, under, 0, &made)); said("same", made == under); }
-    said("refs", refs);
-    if (made) {
-        told("size", CALL2(made, GET_SIZE, &w, &h));
-        said("w", w);
-        said("h", h);
-        told("format", CALL1(made, 4, &format));
-        put(" ");
-        put_format(&format);
-        rect.w = (int)w;
-        rect.h = (int)h;
-        ended();
-        copied(made, &rect, 100, 4096);
-        RELEASE(made);
-    } else {
-        ended();
-    }
-}
+
+static const GUID asked_iids[] = {
+    {0x3b16811b, 0x6a43, 0x4ec9, {0xb7, 0x13, 0x3d, 0x5a, 0x0c, 0x13, 0xb9, 0x40}},
+    {0x3aff9cce, 0xbe95, 0x4303, {0xb9, 0x27, 0xe7, 0xd1, 0x6f, 0xf4, 0xa6, 0x13}},
+    {0x7543696a, 0xbc8d, 0x46b0, {0x5f, 0x81, 0x8d, 0x95, 0x72, 0x89, 0x72, 0xbe}},
+    {0x00000121, 0xa8f2, 0x4877, {0xba, 0x0a, 0xfd, 0x2b, 0x66, 0x45, 0xfb, 0x94}},
+    {0x00000120, 0xa8f2, 0x4877, {0xba, 0x0a, 0xfd, 0x2b, 0x66, 0x45, 0xfb, 0x94}},
+    {0x00000000, 0x0000, 0x0000, {0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}},
+    {0x00000301, 0xa8f2, 0x4877, {0xba, 0x0a, 0xfd, 0x2b, 0x66, 0x45, 0xfb, 0x94}},
+    {0x00000302, 0xa8f2, 0x4877, {0xba, 0x0a, 0xfd, 0x2b, 0x66, 0x45, 0xfb, 0x94}},
+};
 
 void entry(void) {
-    DWORD i, o;
+    DWORD i, q;
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     source.table = source_table;
     wic = factory();
-    for (i = FROM; i < TO; i++) for (o = 0; o < 6; o++) {
+    for (i = 0; i < 7; i++) {
         void *under;
         start(F_GRAY8);
-        put("over"); said("inner", i); said("outer", o);
+        put("over"); said("inner", i);
         under = inner(i);
-        said("refs", refs);
-        outer(o, under);
+        for (q = 0; q < 8 && under; q++) {
+            void *got = FILL;
+            said("q", q);
+            told("qi", CALL2(under, 0, &asked_iids[q], &got));
+            if (got != FILL && got != NULL) { said("same", got == under); RELEASE(got); }
+            else said("null", got == NULL);
+        }
         put(" then"); said("refs", refs);
         if (under) RELEASE(under);
         put(" freed"); said("refs", refs); ended();

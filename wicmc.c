@@ -225,7 +225,6 @@ static inline void *clipped(const WICRECT *rect, HRESULT *hr) {
     *hr = CALL2(made, INITIALIZE, &source, rect);
     return made;
 }
-/* ゲストの作った源の上の物の上に、切り抜き・向き・大きさ・形式の変換・写しを重ねたときの測定。 */
 
 static void said(const char *name, DWORD value) {
     put(" ");
@@ -242,66 +241,88 @@ static void start(DWORD format) {
     wrote = 0;
     copies_left = 0;
     answer = ODD;
-    wide = WIDE;
-    high = HIGH;
 }
 
-
-static void *inner(DWORD kind) {
-    void *made = NULL;
-    WICRECT cut = {1, 2, 9, 11};
-    if (kind == 0) { CALL1(wic, NEW_CLIPPER, &made); told("in", CALL2(made, 8, &source, &cut)); }
-    if (kind == 1) { CALL1(wic, NEW_FLIP, &made); told("in", CALL2(made, 8, &source, 1)); }
-    if (kind == 2) { CALL1(wic, NEW_FLIP, &made); told("in", CALL2(made, 8, &source, 8)); }
-    if (kind == 3) { CALL1(wic, NEW_SCALER, &made); told("in", CALL4(made, 8, &source, 9, 11, 0)); }
-    if (kind == 4) { CALL1(wic, NEW_CONVERTER, &made); told("in", CALL7(made, 8, &source, &formats[F_BGR24].guid, 0, NULL, 0, 0, 0)); }
-    if (kind == 5) told("in", CALL3(wic, NEW_BITMAP_SOURCE, &source, 1, &made));
-    if (kind == 6) told("in", CALL3(wic, NEW_BITMAP_SOURCE, &source, 0, &made));
-    return made;
-}
-
-
-static void stacked_more(void) {
-    DWORD i, o;
-    for (i = 0; i < 7; i++) for (o = 0; o < 3; o++) {
-        void *under, *made = NULL;
-        UINT w = 0, h = 0, got = 0, k, sum = 0;
-        DWORD colors[256];
-        WICRECT rect = {2, 1, 5, 4}, all = {0, 0, 0, 0};
-        start(F_GRAY8);
-        put("more"); said("inner", i); said("outer", o);
-        under = inner(i);
-        if (o == 0) {
-            CALL1(wic, NEW_PALETTE, &made);
-            told("out", CALL3(made, PALETTE_BITMAP, under, 16, 0));
-            CALL3(made, PALETTE_COLORS, 256, colors, &got);
-            for (k = 0; k < got; k++) sum = sum * 31 + colors[k];
-            said("got", got); said("sum", sum); ended();
-        } else {
-            if (o == 1) told("out", CALL6(wic, NEW_BITMAP_RECT, under, 2, 1, 5, 4, &made));
-            else {
-                CALL1(wic, NEW_CONVERTER, &made);
-                told("out", CALL7(made, 8, under, &formats[F_IDX8].guid, 0, NULL, 0, 0, 1));
-            }
-            if (made) {
-                told("size", CALL2(made, GET_SIZE, &w, &h));
-                said("w", w); said("h", h);
-                all.w = (int)w; all.h = (int)h;
-                ended();
-                copied(made, &all, 100, 4096);
-            } else ended();
-        }
-        if (made) RELEASE(made);
-        if (under) RELEASE(under);
-        put(" freed"); said("refs", refs); ended();
-    }
+static void one(const char *name, DWORD to, DWORD dither, DWORD high_word, DWORD kind) {
+    void *made = NULL, *palette = NULL;
+    DWORD colors[256], got = 0, k, sum = 0;
+    WICRECT part = {1, 2, 5, 3};
+    put(name);
+    CALL1(wic, NEW_CONVERTER, &made);
+    told("in", CALL7(made, 8, &source, &formats[to].guid, dither, NULL, 0, high_word, kind));
+    said("refs", refs);
+    ended();
+    CALL1(wic, NEW_PALETTE, &palette);
+    told("palette", CALL1(made, 6, palette));
+    CALL3(palette, PALETTE_COLORS, 256, colors, &got);
+    for (k = 0; k < got; k++) sum = sum * 31 + colors[k];
+    said("got", got);
+    said("sum", sum);
+    ended();
+    copied(made, &part, 100, 4096);
+    RELEASE(palette);
+    RELEASE(made);
+    put(" freed");
+    said("refs", refs);
+    ended();
 }
 
 void entry(void) {
+    static const DWORD from[] = {F_GRAY8, F_BGR24, F_BGRA, F_IDX4, F_CMYK, F_BGR565};
+    DWORD i, k;
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     source.table = source_table;
     wic = factory();
-    stacked_more();
+    wide = WIDE;
+    high = HIGH;
+    for (i = 0; i < 6; i++) {
+        start(from[i]);
+        put(formats[from[i]].name);
+        one(" idx8", F_IDX8, 0, 0, 1);
+    }
+    for (i = 0; i < 2; i++) {
+        start(i ? F_GRAY8 : F_BGRA);
+        one("idx4 clear", F_IDX4, 0, 0x40490000, 1);
+        start(i ? F_GRAY8 : F_BGRA);
+        one("bw cut", F_BW, 0, 0, 1);
+        start(i ? F_GRAY8 : F_BGRA);
+        one("idx1 diffused", F_IDX8 - 3, 8, 0, 1);
+    }
+    start(F_GRAY8);
+    one("kind0", F_IDX8, 0, 0, 0);
+    start(F_GRAY8);
+    one("kind9", F_IDX8, 0, 0, 40);
+    for (k = 0; k < 6; k++) {
+        start(F_GRAY8);
+        fail_at = FORMATTED;
+        skipped = k;
+        said("format fails", k);
+        one("", F_IDX8, 0, 0, 1);
+    }
+    for (k = 0; k < 2; k++) {
+        start(F_GRAY8);
+        fail_at = SIZED;
+        skipped = k;
+        said("size fails", k);
+        one("", F_IDX8, 0, 0, 1);
+    }
+    start(F_GRAY8);
+    fail_at = RESOLVED;
+    one("resolution fails", F_IDX8, 0, 0, 1);
+    start(F_GRAY8);
+    fail_at = QUERIED;
+    answer = 0x80004005u;
+    one("query fails", F_IDX8, 0, 0, 1);
+    for (k = 0; k < 3; k += 2) {
+        start(F_GRAY8);
+        fail_at = COPIED;
+        copies_left = k;
+        said("copy fails", k);
+        one("", F_IDX8, 0, 0, 1);
+    }
+    start(F_IDX4);
+    fail_at = COLORED;
+    one("colors fail", F_IDX8, 0, 0, 1);
     RELEASE(wic);
     ExitProcess(42);
 }

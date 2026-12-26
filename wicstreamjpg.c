@@ -1576,7 +1576,7 @@ static unsigned char data[32768];
 static const struct { const char *name; DWORD size; } files[] = {
 {"small", 788}, {"gray", 436}, {"big", 18996}, {"big420", 10106}, {"restart", 19093}, {"noeoi", 786}, 
 };
-#define FILES 7
+#define FILES 6
 
 /* IUnknown と IStream の IID。 */
 static const GUID unknown = {0x00000000, 0x0000, 0x0000, {0xc0, 0, 0, 0, 0, 0, 0, 0x46}};

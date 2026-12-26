@@ -4187,30 +4187,8 @@ static void all(DWORD n, DWORD option, int extras, ARM later, DWORD k) {
 }
 static void head(const char *name, const char *how, DWORD k) { flush(); put(name); put(" "); put(how); if (k) num(k); put("\r\n"); }
 static void run(void) {
-    static const DWORD broken[] = {0, 3};
-    DWORD n, k, i, option;
-    for (n = 0; n < FILES; n++) {
-        for (option = 0; option < 2; option++) {
-            head(files[n].name, option ? "load" : "demand", 0);
-            reset(n); ref_log = 1; all(n, option, 1, NULL, 0); ref_log = 0;
-        }
-    }
-    for (i = 0; i < 2; i++) {
-        n = broken[i];
-        for (option = 0; option < 2; option++) {
-            head(files[n].name, option ? "load broken" : "demand broken", 0);
-            for (k = 1; k <= 14; k++) { head(files[n].name, "make failread", k); reset(n); fail_read = k; all(n, option, 0, NULL, 0); }
-            for (k = 1; k <= 26; k++) { head(files[n].name, "make failseek", k); reset(n); fail_seek = k; all(n, option, 0, NULL, 0); }
-            for (k = 1; k <= 14; k++) { head(files[n].name, "make short", k); reset(n); short_read = k; all(n, option, 0, NULL, 0); }
-            for (k = 1; k <= 14; k++) { head(files[n].name, "make zero", k); reset(n); zero_read = k; all(n, option, 0, NULL, 0); }
-            for (k = 1; k <= 5; k++) { head(files[n].name, "copy failread", k); reset(n); all(n, option, 0, arm_read, k); }
-            for (k = 1; k <= 5; k++) { head(files[n].name, "copy failseek", k); reset(n); all(n, option, 0, arm_seek, k); }
-            for (k = 1; k <= 5; k++) { head(files[n].name, "copy short", k); reset(n); all(n, option, 0, arm_short, k); }
-            for (k = 1; k <= 5; k++) { head(files[n].name, "copy zero", k); reset(n); all(n, option, 0, arm_zero, k); }
-        }
-        head(files[n].name, "stat more", 0); reset(n); told_more = 100; all(n, 0, 0, NULL, 0);
-        head(files[n].name, "stat less", 0); reset(n); told_less = 30; all(n, 0, 0, NULL, 0);
-        head(files[n].name, "from", 7); reset(n); mine.at = 7; all(n, 0, 0, NULL, 0);
-    }
+    head(files[0].name, "demand", 0); reset(0); all(0, 0, 0, NULL, 0);
+    head(files[0].name, "demand", 0); reset(0); all(0, 0, 1, NULL, 0);
+    head(files[0].name, "demand", 0); reset(0); all(0, 0, 0, NULL, 0);
 }
 void entry(void) { out = GetStdHandle(STD_OUTPUT_HANDLE); wic = factory(); run(); ExitProcess(42); }

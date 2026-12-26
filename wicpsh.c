@@ -1,18 +1,12 @@
 #include "wic.h"
 static const unsigned char small[] = {
-137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,7,0,0,0,6,8,2,0,0,0,128,108,19,33,0,0,0,134,73,68,65,
-84,120,218,99,96,224,22,83,212,49,119,242,141,72,206,171,108,233,159,181,116,195,238,99,23,239,48,168,26,88,187,5,198,164,23,213,118,76,158,183,
-114,203,254,83,87,31,188,254,198,198,224,21,154,144,93,214,216,51,125,209,218,29,135,207,221,124,242,254,23,151,168,130,54,67,126,85,235,132,217,203,
-54,238,57,126,233,238,139,207,204,124,146,42,250,86,174,1,12,83,230,175,218,122,224,244,181,135,111,190,179,11,201,106,24,219,121,134,196,103,149,50,
-236,60,114,254,214,211,15,104,118,2,0,216,117,61,111,57,25,93,215,0,0,0,0,73,69,78,68,174,66,96,130,137,80,78,71,13,10,26,10,0,
-0,0,13,73,72,68,82,0,0,0,5,0,0,0,4,8,2,0,0,0,201,81,98,23,0,0,0,75,73,68,65,84,120,218,1,64,0,191,255,0,
-0,11,22,33,44,55,66,77,88,99,110,121,132,143,154,0,37,48,59,70,81,92,103,114,125,136,147,158,169,180,191,0,74,85,96,107,118,129,140,151,
-162,173,184,195,206,217,228,0,111,122,133,144,155,166,177,188,199,210,221,232,243,3,14,1,172,29,25,99,108,254,10,0,0,0,0,73,69,78,68,174,
-66,96,130,
+137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,5,0,0,0,4,8,2,0,0,0,201,81,98,23,0,0,0,75,73,68,65,
+84,120,218,1,64,0,191,255,0,0,11,22,33,44,55,66,77,88,99,110,121,132,143,154,0,37,48,59,70,81,92,103,114,125,136,147,158,169,180,191,
+0,74,85,96,107,118,129,140,151,162,173,184,195,206,217,228,0,111,122,133,144,155,166,177,188,199,210,221,232,243,3,14,1,172,29,25,99,108,254,10,
+0,0,0,0,73,69,78,68,174,66,96,130,
 };
-static const struct { const char *name; DWORD size, wide, high; } files[] = {
-{"two", 323, 5, 4},
-};
+static const struct { const char *name; DWORD size, wide, high; } files[] = {{"plain", 132, 5, 4}};
+static int yes;
 static const GUID IID_STREAM = {0x0000000c, 0x0000, 0x0000, {0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}};
 typedef unsigned long long ULONGLONG;
 typedef struct { void *name; DWORD type; ULONGLONG size; DWORD rest[14]; } STAT;
@@ -48,8 +42,8 @@ static void end(void) {
 }
 static void say(const char *name) { add(name); end(); }
 static HRESULT WINAPI st_query(MINE *this, const GUID *iid, void **got) {
-    add("q:"); addn(iid->data1); end();
-    if (same_guid(iid, &IID_UNKNOWN) || same_guid(iid, &IID_STREAM)) { *got = this; this->refs++; return 0; }
+    add("q:"); flush(); { const unsigned char *g = (const unsigned char *)iid; int i; char h[3]; h[2] = 0; for (i = 0; i < 16; i++) { h[0] = "0123456789abcdef"[g[i] >> 4]; h[1] = "0123456789abcdef"[g[i] & 15]; put(h); } put(" "); } end();
+    if (yes || same_guid(iid, &IID_UNKNOWN) || same_guid(iid, &IID_STREAM)) { *got = this; this->refs++; return 0; }
     *got = NULL; return (HRESULT)0x80004002u;
 }
 static DWORD WINAPI st_add(MINE *this) { if (ref_log) say("+"); return ++this->refs; }
@@ -118,7 +112,7 @@ static void all(DWORD n, DWORD option, int extras, ARM later, DWORD k) {
     if (hr != 0) return;
     put("  frame:"); hr = CALL2(decoder, DECODER_FRAME, 0, &frame); done("frame", hr);
     if (hr == 0) {
-        put("  size:"); hr = CALL2(frame, GET_SIZE, &w, &h); flush(); put(" "); num(w); put("x"); num(h); done("size", hr);
+        put("  size:"); hr = CALL2(frame, GET_SIZE, &w, &h); done("size", hr);
         put("  format:"); hr = CALL1(frame, GET_FORMAT, &f); done("format", hr);
         put("  resolution:"); hr = CALL2(frame, GET_RESOLUTION, res, res + 1); done("resolution", hr);
         if (later) {
@@ -148,7 +142,7 @@ static void all(DWORD n, DWORD option, int extras, ARM later, DWORD k) {
 }
 static void head(const char *name, const char *how, DWORD k) { flush(); put(name); put(" "); put(how); if (k) num(k); put("\r\n"); }
 static void run(void) {
-    DWORD o;
-    for (o = 0; o < 2; o++) { head(files[0].name, o ? "load" : "demand", 191); reset(0); mine.at = 191; all(0, o, 0, NULL, 0); }
+    head(files[0].name, "demand", 0); reset(0); ref_log = 1; all(0, 0, 0, NULL, 0);
+    yes = 1; head(files[0].name, "yes", 0); reset(0); all(0, 0, 0, NULL, 0);
 }
 void entry(void) { out = GetStdHandle(STD_OUTPUT_HANDLE); wic = factory(); run(); ExitProcess(42); }

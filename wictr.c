@@ -225,8 +225,9 @@ static inline void *clipped(const WICRECT *rect, HRESULT *hr) {
     *hr = CALL2(made, INITIALIZE, &source, rect);
     return made;
 }
-/* ゲストの作った源の色からパレットを選んで変える測定の、共通の関数。 */
-
+/* IWICBitmapSourceTransform を持つ源。 */
+static DWORD can_turn, shrink, other_format, turned_kind;
+static FACE transform;
 
 static void said(const char *name, DWORD value) {
     put(" ");
@@ -234,6 +235,98 @@ static void said(const char *name, DWORD value) {
     put("=");
     number(value);
 }
+
+static HRESULT WINAPI tr_query(void *this, const GUID *iid, void **got) {
+    (void)this;
+    say("t.query:");
+    put_hex(iid->data1);
+    *got = NULL;
+    return (HRESULT)0x80004002u;
+}
+
+static DWORD WINAPI tr_add(void *this) {
+    (void)this;
+    say("t.addref");
+    return ++refs;
+}
+
+static DWORD WINAPI tr_release(void *this) {
+    (void)this;
+    say("t.release");
+    return --refs;
+}
+
+static HRESULT WINAPI tr_copy(void *this, const WICRECT *rect, UINT w, UINT h, GUID *format, DWORD turn, UINT stride, UINT size, unsigned char *to) {
+    DWORD row, i, bits = formats[format_at].bits;
+    (void)this;
+    say("t.copy:");
+    if (rect == NULL) put("null");
+    else {
+        number((DWORD)rect->x); put(","); number((DWORD)rect->y); put(","); number((DWORD)rect->w); put(","); number((DWORD)rect->h);
+    }
+    put(";");
+    number(w); put(","); number(h); put(",");
+    if (format == NULL) put("null"); else put_format(format);
+    put(",");
+    number(turn); put(","); number(stride); put(","); number(size);
+    if (to == NULL) put(",null");
+    else if (to >= pixels && to < pixels + sizeof pixels) { put(",+"); number((DWORD)(to - pixels)); }
+    else put(",temp");
+    for (row = 0; to != NULL && rect != NULL && row < (DWORD)rect->h && row < 64 && (DWORD)rect->w < 256; row++) {
+        for (i = 0; i < ((DWORD)rect->w * bits + 7) / 8; i++) {
+            if (stride < 0x1000 && row * stride + i < 2048) {
+                to[row * stride + i] = (unsigned char)(((DWORD)rect->x * bits / 8 + i) * 7 + ((DWORD)rect->y + row) * 13 + turn * 31 + w);
+            }
+        }
+    }
+    return 0;
+}
+
+static HRESULT WINAPI tr_size(void *this, UINT *w, UINT *h) {
+    (void)this;
+    say("t.closestsize:");
+    number(*w);
+    put(",");
+    number(*h);
+    if (shrink) {
+        if (*w < (wide + 1) / 2) *w = (wide + 1) / 2; else if (*w > wide) *w = wide;
+        if (*h < (high + 1) / 2) *h = (high + 1) / 2; else if (*h > high) *h = high;
+    } else {
+        *w = wide;
+        *h = high;
+    }
+    return 0;
+}
+
+static HRESULT WINAPI tr_format(void *this, GUID *format) {
+    (void)this;
+    say("t.closestformat:");
+    put_format(format);
+    if (!other_format) *format = formats[format_at].guid;
+    return 0;
+}
+
+static HRESULT WINAPI tr_supports(void *this, DWORD turn, BOOL *yes) {
+    (void)this;
+    say("t.supports:");
+    number(turn);
+    *yes = (can_turn >> turn) & 1;
+    return 0;
+}
+
+static const void *const transform_table[] = {tr_query, tr_add, tr_release, tr_copy, tr_size, tr_format, tr_supports};
+
+static HRESULT WINAPI my_query2(void *this, const GUID *iid, void **got) {
+    if (iid->data1 == 0x3b16811b) {
+        say("query:3b16811b");
+        *got = &transform;
+        refs++;
+        return 0;
+    }
+    return my_query(this, iid, got);
+}
+
+static const void *const source2_table[] = {my_query2, my_add, my_release, my_size, my_format, my_resolution, my_palette, my_copy};
 
 static void start(DWORD format) {
     format_at = format;
@@ -245,67 +338,66 @@ static void start(DWORD format) {
     answer = ODD;
 }
 
-static void one(const char *name, DWORD to, DWORD dither, DWORD high_word, DWORD kind) {
-    void *made = NULL, *palette = NULL;
-    DWORD colors[256], got = 0, k, sum = 0;
-    WICRECT part = {1, 2, 5, 3};
-    put(name);
-    CALL1(wic, NEW_CONVERTER, &made);
-    told("in", CALL7(made, 8, &source, &formats[to].guid, dither, NULL, 0, high_word, kind));
+static void looked(void *made) {
+    UINT w = 0, h = 0;
+    GUID format;
+    WICRECT rect = {0, 0, 0, 0}, part = {1, 2, 3, 2};
+    told("size", CALL2(made, GET_SIZE, &w, &h));
+    said("w", w);
+    said("h", h);
+    told("format", CALL1(made, 4, &format));
+    put(" ");
+    put_format(&format);
+    ended();
+    rect.w = (int)w;
+    rect.h = (int)h;
+    copied(made, &rect, 100, 4096);
+    copied(made, &part, 100, 4096);
+}
+
+static void one(DWORD kind, DWORD arg) {
+    void *made = NULL;
+    start(F_BGR24);
+    put("case"); said("kind", kind); said("arg", arg); said("mask", can_turn); said("shrink", shrink);
+    if (kind == 0) { CALL1(wic, NEW_FLIP, &made); told("in", CALL2(made, 8, &source, arg)); }
+    if (kind == 1) { CALL1(wic, NEW_SCALER, &made); told("in", CALL4(made, 8, &source, arg, arg + 3, 0)); }
+    if (kind == 2) { CALL1(wic, NEW_CLIPPER, &made); { WICRECT cut = {2, 1, 9, 11}; told("in", CALL2(made, 8, &source, &cut)); } }
+    if (kind == 3) { CALL1(wic, NEW_CONVERTER, &made); told("in", CALL7(made, 8, &source, &formats[arg].guid, 0, NULL, 0, 0, 0)); }
+    if (kind == 4) told("in", CALL3(wic, NEW_BITMAP_SOURCE, &source, arg, &made));
     said("refs", refs);
     ended();
-    CALL1(wic, NEW_PALETTE, &palette);
-    told("palette", CALL1(made, 6, palette));
-    CALL3(palette, PALETTE_COLORS, 256, colors, &got);
-    for (k = 0; k < got; k++) sum = sum * 31 + colors[k];
-    said("got", got);
-    said("sum", sum);
-    ended();
-    copied(made, &part, 100, 4096);
-    RELEASE(palette);
-    RELEASE(made);
+    if (made) {
+        looked(made);
+        RELEASE(made);
+    }
     put(" freed");
     said("refs", refs);
     ended();
 }
 
-static void opened(void) {
+void entry(void) {
+    DWORD k;
     out = GetStdHandle(STD_OUTPUT_HANDLE);
-    source.table = source_table;
+    source.table = source2_table;
+    transform.table = transform_table;
     wic = factory();
     wide = WIDE;
     high = HIGH;
-}
-
-void entry(void) {
-    static const DWORD from[] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 19, 22};
-    DWORD k, i, t, n;
-    opened();
-    for (i = 0; i < 20; i++) {
-        for (n = 0; n < 2; n++) {
-            put(formats[from[i]].name);
-            said("native", n);
-            for (t = 0; t < 2; t++) {
-                void *made = NULL, *palette = NULL, *copy = NULL;
-                void *under = &source;
-                DWORD colors[256], got = 0, sum = 0, clear = 0;
-                start(from[i]);
-                if (n) { CALL3(wic, NEW_BITMAP_SOURCE, &source, 2, &copy); under = copy; }
-                CALL1(wic, NEW_CONVERTER, &made);
-                told("in", CALL7(made, 8, under, &formats[F_IDX8].guid, 0, NULL, 0, t ? 0x40490000 : 0, 1));
-                CALL1(wic, NEW_PALETTE, &palette);
-                CALL1(made, 6, palette);
-                CALL3(palette, PALETTE_COLORS, 256, colors, &got);
-                for (k = 0; k < got; k++) { sum = sum * 31 + colors[k]; if ((colors[k] >> 24) == 0) clear++; }
-                said("got", got);
-                said("sum", sum);
-                said("clear", clear);
-                RELEASE(palette);
-                RELEASE(made);
-                if (copy) RELEASE(copy);
-                ended();
-            }
-        }
+    for (k = 0; k < 2; k++) {
+        can_turn = k ? 0xffffffffu : 1;
+        shrink = k;
+        one(0, 0);
+        one(0, 1);
+        one(0, 2);
+        one(0, 8);
+        one(1, 13);
+        one(1, 7);
+        one(1, 5);
+        one(2, 0);
+        one(3, F_BGR24);
+        one(3, F_BGRA);
+        one(4, 0);
+        one(4, 2);
     }
     RELEASE(wic);
     ExitProcess(42);

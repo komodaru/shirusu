@@ -229,7 +229,7 @@ static void facts(void *frame) {
     CALL1(wic, NEW_PALETTE, &palette);
     hr = CALL1(frame, COPY_PALETTE, palette);
     if (hr == 0) {
-        CALL3(palette, 7, 16, colors, &count);
+        CALL3(palette, 9, 16, colors, &count);
         for (i = 0; i < count && i < 4; i++) {
             put(" ");
             put_hex(colors[i]);

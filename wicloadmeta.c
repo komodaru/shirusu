@@ -315,7 +315,7 @@ static void made(int early) {
 
 static const DWORD reads[] = {10, 13, 14, 15, 16, 17, 21, 24};
 /* 移動の番号は、二度目の塊たどりの中身への移動と、初めの読みの位置の問い合わせから並ぶ辺りを選ぶ。 */
-static const DWORD seeks[] = {29, 31, 44, 45, 47, 56, 57, 58};
+static const DWORD seeks[] = {28, 29, 30, 31, 44, 45, 47, 56, 57, 58};
 
 void entry(void) {
     DWORD n;

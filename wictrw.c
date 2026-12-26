@@ -480,21 +480,42 @@ static void direct(void) {
     RELEASE(palette);
 }
 
+static HRESULT WINAPI my_query3(void *this, const GUID *iid, void **got) {
+    return my_query(this, iid, got);
+}
+static const void *const plain_table[] = {my_query3, my_add2, my_release2, my_size, my_format, my_resolution, my_palette, my_copy};
+
 void entry(void) {
+    void *made = NULL, *palette = NULL;
+    UINT dpi = 0;
     out = GetStdHandle(STD_OUTPUT_HANDLE);
-    source.table = source2_table;
+    source.table = plain_table;
     transform.table = transform_table;
     wic = factory();
     wide = WIDE;
     high = HIGH;
-    direct();
-    fresh(F_BGR24, 0); csize_over_w = 5; csize_over_h = 8; init("direct_down", F_BGR24, 5, 8, 0);
-    fresh(F_BGR24, 0); csize_over_w = 0x40000000u; csize_over_h = 8; init("direct_huge", F_BGR24, 0x40000000u, 8, 0);
-    fresh(F_BGR24, 0); csize_over_w = 5; csize_over_h = 0; init("direct_zero", F_BGR24, 5, 0, 0);
-    fresh(F_BGR24, 0); csize_over_w = 13; csize_over_h = 8; init("onedim", F_BGR24, 5, 8, 0);
-    fresh(F_BGR24, 0); csize_fail = ODD; fail_at = SIZED; init("fallsize", F_BGR24, 5, 8, 0);
-    fresh(F_BGR24, 0); csize_fail = ODD; init("fallbad", F_BGR24, 5, 8, 9);
-    fresh(F_BGR24, 0); csize_fail = ODD; init("fallzero", F_BGR24, 0, 8, 0);
+    fresh(F_BGR24, 0); init("ok", F_BGR24, 5, 8, 0);
+    fresh(F_BGR24, 0); init("zero", F_BGR24, 0, 8, 0);
+    fresh(F_BGR24, 0); init("badmode", F_BGR24, 5, 8, 9);
+    fresh(F_BGR24, 0); init("huge", F_BGR24, 0x40000000u, 8, 0);
+    fresh(F_BGR24, 0); fail_at = FORMATTED; skipped = 1; init("fmt1", F_BGR24, 5, 8, 0);
+    fresh(F_BGR24, 0); fail_at = SIZED; init("size0", F_BGR24, 5, 8, 0);
+    fresh(F_BGR565, 0); fail_at = SIZED; skipped = 1; init("size1", F_BGR565, 5, 8, 0);
+    fresh(F_IDX8, 0); fail_at = COLORED; init("pal", F_IDX8, 5, 8, 0);
+    source.table = source2_table;
+    fresh(F_BGR24, 0); can_turn = 0xffffffffu;
+    put("flipnulls");
+    CALL1(wic, NEW_PALETTE, &palette);
+    CALL1(wic, NEW_FLIP, &made);
+    told("in", CALL2(made, 8, &source, 1));
+    ended();
+    put("pal"); told("palette", CALL1(made, 6, palette)); ended();
+    put("palnull"); told("palette", CALL1(made, 6, NULL)); ended();
+    put("fmtnull"); told("format", CALL1(made, 4, NULL)); ended();
+    put("resnull"); told("resolution", CALL2(made, 5, NULL, &dpi)); ended();
+    put("sizenull"); told("size", CALL2(made, GET_SIZE, NULL, &dpi)); ended();
+    RELEASE(made);
+    RELEASE(palette);
     RELEASE(wic);
     ExitProcess(42);
 }

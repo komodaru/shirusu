@@ -8,8 +8,9 @@ $arch = if ($Target -eq "i686-pc-windows-msvc") { "x86" } else { "x64" }
 $bin = Join-Path $repo "target\$Target\debug"
 $cli = Join-Path $bin "shirusu.exe"
 $dll = Join-Path $bin "shirusu_agent_dll.dll"
-Invoke-Native { cargo build -p shirusu-e2e --target $Target --bin shirusu-capture-drop-e2e } "capture abandonment helper ($arch)"
+Invoke-Native { cargo build -p shirusu-e2e --target $Target --bin shirusu-capture-drop-e2e --bin shirusu-verify-reattach } "capture abandonment helper ($arch)"
 $dropHelper = Join-Path $bin "shirusu-capture-drop-e2e.exe"
+$scopeHelper = Join-Path $bin "shirusu-verify-reattach.exe"
 $work = Join-Path $repo ("target\attach-rollback-" + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory $work | Out-Null
 $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
@@ -28,6 +29,7 @@ $coldDir = Join-Path $work "cold-diagnostics"
 $previousColdDir = $env:SHIRUSU_COLD_DIAGNOSTIC_DIR
 $coldError = $null
 $threadApiArgs = @()
+$pidApiId = $null
 $priorColdFiles = @()
 try {
     $catalogResult = Invoke-NativeCaptured -FilePath $cli -ArgumentList @("capabilities", "--json") -TimeoutSeconds 60
@@ -36,7 +38,9 @@ try {
     foreach ($apiName in @("GetCurrentProcessId", "GetLastError", "SetLastError", "CreateFileW")) {
         $matchesApi = @($catalog.apis | Where-Object { $_.module -ieq "kernel32.dll" -and $_.function -ceq $apiName })
         if ($matchesApi.Count -ne 1) { throw "expected one catalog entry for $apiName" }
-        $threadApiArgs += @("--thread-api-id", "$([uint32]$matchesApi[0].id)")
+        $apiId = [uint32]$matchesApi[0].id
+        if ($apiName -ceq "GetCurrentProcessId") { $pidApiId = $apiId }
+        $threadApiArgs += @("--thread-api-id", "$apiId")
     }
 } catch {
     $coldError = $_.Exception.Message
@@ -121,6 +125,46 @@ try {
             $cold = $null
         }
     }
+    $exerciseScope = $null
+    $scopeOK = $false
+    try {
+        # Unlike the fixture itself, this numeric-only reader may hold
+        # decoded event bytes; never retain a new process dump on timeout.
+        $scopeDiagnosticDir = $env:SHIRUSU_DIAGNOSTIC_DIR
+        try {
+            $env:SHIRUSU_DIAGNOSTIC_DIR = $null
+            $scopeResult = Invoke-NativeCaptured -FilePath $scopeHelper -ArgumentList @($trace, "$($targetProcess.Id)") -TimeoutSeconds 60
+        } finally {
+            $env:SHIRUSU_DIAGNOSTIC_DIR = $scopeDiagnosticDir
+        }
+        $scopeResultData = $scopeResult.Output | ConvertFrom-Json
+        # Select and coerce only numeric fields; never retain helper text or
+        # any raw event payload, even on an unexpected diagnostic error.
+        $fields = @("status")
+        if ($null -ne $scopeResultData.paired) {
+            $fields += @("session_id", "process_id", "writer", "start", "end", "enter", "leave", "paired")
+        }
+        $exerciseScope = [ordered]@{}
+        foreach ($field in $fields) {
+            $value = $scopeResultData.$field
+            if ($value -isnot [int] -and $value -isnot [long] -and $value -isnot [uint64] -and
+                $value -isnot [System.Numerics.BigInteger]) { throw "invalid numeric scope receipt" }
+            $exerciseScope[$field] = [uint64]$value
+        }
+        $scopeOK = ($scopeResult.ExitCode -eq 0 -and $exerciseScope.status -eq 0 -and
+            $exerciseScope.enter -eq 100 -and $exerciseScope.leave -eq 100 -and $exerciseScope.paired -eq 100 -and
+            $null -ne $cold -and $exerciseScope.session_id -eq $cold.session_id -and
+            $cold.raw_pid -eq $targetProcess.Id -and $null -ne $pidApiId -and
+            @($cold.owners | Where-Object { $_.trace_thread_id -eq $exerciseScope.writer -and
+                $_.raw_tid -ne 0 -and $_.status -eq 1 }).Count -eq 1 -and
+            @($summary.thread_api_stats | Where-Object { $_.session_id -eq $exerciseScope.session_id -and
+                $_.process_id -eq $exerciseScope.process_id -and $_.raw_pid -eq $targetProcess.Id -and
+                $_.thread_id -eq $exerciseScope.writer -and $_.api_id -eq $pidApiId -and
+                $_.enter -ge 100 -and $_.leave -ge 100 }).Count -eq 1)
+    } catch {
+        $scopeOK = $false
+        $exerciseScope = $null
+    }
     try {
         # Save only final-session numeric evidence before the original gate
         # throws. A diagnostic problem does not change the assertion order.
@@ -134,6 +178,7 @@ try {
             event_integrity=$summary.integrity.event_integrity
             capture_coverage=$summary.integrity.capture_coverage
             cold_diagnostic=$cold; cold_diagnostic_error=$coldError
+            exercise_scope=$exerciseScope
         }
         $receiptPath = Join-Path $work "reattach-cold.json"
         $receipt | ConvertTo-Json -Depth 8 | Set-Content $receiptPath
@@ -155,6 +200,7 @@ try {
     $inline = @($pidApi[0].hook_evidence | Where-Object { $_.method -eq "inline" })
     if ($iat.Count -ne 1 -or $inline.Count -ne 1 -or -not $inline[0].reason) { throw "native per-API hook evidence missing" }
     if ($null -ne $coldError) { throw "reattach cold diagnostic failed: $coldError" }
+    if (-not $scopeOK) { throw "reattach marker-scoped PID exercise incomplete" }
     Write-Host "API coverage ledger passed ($arch)"
     Write-Host "Attach rollback, abandonment, unwind, IAT wrapper preservation and reattach passed ($arch)"
 } finally {

@@ -152,34 +152,94 @@ try {
                 if ($inspected.ExitCode -notin @(0, 1)) { throw "inspect could not read the sustained trace ($($inspected.ExitCode))" }
                 $inspect = $inspected.Output | ConvertFrom-Json
                 if ($inspected.ExitCode -eq 1 -and $inspect.integrity.status -ne "incomplete") { throw "inspect failed on a complete sustained trace (1)" }
-                Remove-Item $trace
+                # Preserve a bounded observation before assertions can throw.
+                # Even if building/writing the diagnostic fails, discard the
+                # potentially multi-GB raw trace as before.
+                try {
+                    # Two events per call, three calls per iteration, plus each
+                    # pacing Sleep; startup and shutdown add a few hundred more.
+                    $sleeps = if ($null -ne $m.sleeps) { [double]$m.sleeps } else { 0.0 }
+                    $expected = 6.0 * $m.iterations + 2.0 * $sleeps
+                    # Independent accounting: workload's own per-API counts
+                    # against the Trace's per-API enter counts.
+                    $accounting = @()
+                    if ($null -ne $m.calls) {
+                        foreach ($prop in $m.calls.PSObject.Properties) {
+                            $api = $prop.Name; $called = [double]$prop.Value
+                            $stat = @($inspect.api_stats | Where-Object { $_.api -match "(^|[!.:])$api$" })
+                            $entered = [double](($stat | Measure-Object -Property enter -Sum).Sum)
+                            $left = [double](($stat | Measure-Object -Property leave -Sum).Sum)
+                            $class = if ($stat.Count -eq 0 -or $entered -eq 0) { "not_hooked" }
+                                elseif ($entered -lt $called) { "lost" }
+                                elseif ($entered -gt $called) { "extra" }
+                                else { "exact" }
+                            $accounting += [ordered]@{ api = $api; called = $called; enter = $entered; leave = $left; class = $class; difference = $entered - $called }
+                        }
+                    }
+                    $result = [ordered]@{
+                        run = $name; seconds = $run.seconds; rate = $run.rate
+                        threads = $run.threads
+                        app_seconds = $appSeconds; iterations = $m.iterations; pacing_sleeps = $sleeps
+                        app_iterations_per_second = $itersPerSecond
+                        app_iterations_per_second_by_second = $m.per_second
+                        baseline_iterations_per_second = $baselineRate
+                        throughput_ratio = $(if ($baselineRate) { $baselineRate / $itersPerSecond } else { $null })
+                        trace_events = $events
+                        application_events_expected = $expected
+                        missing_events_estimate = [Math]::Max(0, $expected - $events)
+                        loss_records = $lossRecords; trace_bytes = $traceBytes
+                        # This is an observation, not a completeness verdict. The
+                        # exact assertions below must still run before this is true.
+                        run_assertions_passed = $false
+                        accounting_observed = ($null -ne $m.calls)
+                        api_accounting = $accounting
+                        fixture_threads = $m.threads
+                        inspected_threads = $inspect.threads
+                        inspected_events = $inspect.events
+                        inspected_exit = $inspected.ExitCode
+                        inspected_status = $inspect.integrity.status
+                        finalized_cleanly = $inspect.integrity.finalized_cleanly
+                        recovery_issue_count = $inspect.integrity.recovery_issues.Count
+                        capture_coverage = $inspect.integrity.capture_coverage
+                        slot_coverage_missing_calls = (Get-SummaryNumber $text 'slot/coverage missing calls: (\d+)')
+                        hooked_apis = (Get-SummaryNumber $text 'hook coverage: (\d+) hooked,')
+                        missing_hook_apis = (Get-SummaryNumber $text 'hook coverage: \d+ hooked, (\d+) missing')
+                        inspected_total_loss_count = $inspect.integrity.total_loss_count
+                        inspected_loss_records = @($inspect.integrity.loss_records)
+                        event_integrity = $integrity
+                        host_events_per_second = $(if ($appSeconds -gt 0) { $events / $appSeconds } else { $null })
+                        host_queue_peak_bytes = $queuePeak
+                        host_queue_full = $queueFull
+                        host_drain_wait_ms = $drainWaitMs
+                        host_conversion_wall_ms = $conversionMs
+                        # V7: Host time after it saw the target exit. The old wall
+                        # time estimate included launch, injection and signature
+                        # checks, and is kept only for comparison.
+                        backlog_after_exit_ms = $afterExitMs
+                        wall_minus_app_ms = $wall.Elapsed.TotalMilliseconds - 1000.0 * $appSeconds
+                        host_peak_working_set_bytes = $hostPeakWs
+                        host_peak_private_bytes = $hostPeakPrivate
+                        target_peak_working_set_bytes = $targetPeakWs
+                        target_peak_private_bytes = $targetPeakPrivate
+                    }
+                    $results += $result
+                    Write-Report $false
+                } finally {
+                    Remove-Item $trace
+                }
                 if ($inspect.events -ne $events) { throw "trace holds $($inspect.events) events, the capture reported $events" }
                 if (-not $inspect.integrity.finalized_cleanly) { throw "sustained trace did not finalize cleanly" }
                 if ($inspect.integrity.recovery_issues.Count -gt 0) { throw "sustained trace has recovery issues: $($inspect.integrity.recovery_issues -join '; ')" }
                 if ($lossRecords -gt 0 -and $integrity -eq "Complete") { throw "sustained trace with losses finalized as complete" }
-                # Two events per call, three calls per iteration, plus each
-                # pacing Sleep; startup and shutdown add a few hundred more.
-                $sleeps = if ($null -ne $m.sleeps) { [double]$m.sleeps } else { 0.0 }
-                $expected = 6.0 * $m.iterations + 2.0 * $sleeps
                 # V1: missing events with no loss record are a silent loss.
                 if ($lossRecords -eq 0 -and $events -lt $expected) { throw "silent loss: $events events, at least $expected expected, no loss record" }
-                # Independent accounting: workload's own per-API counts
-                # against the Trace's per-API enter counts.
-                $accounting = @()
                 if ($null -ne $m.calls) {
-                    foreach ($prop in $m.calls.PSObject.Properties) {
-                        $api = $prop.Name; $called = [double]$prop.Value
-                        $stat = @($inspect.api_stats | Where-Object { $_.api -match "(^|[!.:])$api$" })
-                        $entered = [double](($stat | Measure-Object -Property enter -Sum).Sum)
-                        $left = [double](($stat | Measure-Object -Property leave -Sum).Sum)
-                        $class = if ($stat.Count -eq 0 -or $entered -eq 0) { "not_hooked" }
-                            elseif ($entered -lt $called) { "lost" }
-                            elseif ($entered -gt $called) { "extra" }
-                            else { "exact" }
+                    foreach ($row in $accounting) {
+                        $api = $row.api; $called = $row.called; $entered = $row.enter
+                        $left = $row.leave; $class = $row.class
                         # The CRT and startup also call the heap; nothing else
                         # outside the loop calls GetCurrentProcessId or Sleep.
                         $extraAllowed = if ($api -in @("HeapAlloc", "HeapFree")) { 100000 } else { 16 }
-                        $accounting += [ordered]@{ api = $api; called = $called; enter = $entered; leave = $left; class = $class; difference = $entered - $called }
                         if ($class -eq "not_hooked") { throw "$name`: the workload called $api $called times but the trace has no event for it" }
                         if ($class -eq "lost" -and $lossRecords -eq 0) { throw "$name`: silent loss on $api ($entered of $called calls recorded, no loss record)" }
                         if ($class -eq "extra" -and ($entered - $called) -gt $extraAllowed) { throw "$name`: $api has $($entered - $called) more enter events than calls" }
@@ -188,36 +248,7 @@ try {
                 } else {
                     throw "measurement.json has no per-API call counts"
                 }
-                $result = [ordered]@{
-                    run = $name; seconds = $run.seconds; rate = $run.rate
-                    threads = $run.threads
-                    app_seconds = $appSeconds; iterations = $m.iterations; pacing_sleeps = $sleeps
-                    app_iterations_per_second = $itersPerSecond
-                    app_iterations_per_second_by_second = $m.per_second
-                    baseline_iterations_per_second = $baselineRate
-                    throughput_ratio = $(if ($baselineRate) { $baselineRate / $itersPerSecond } else { $null })
-                    trace_events = $events
-                    application_events_expected = $expected
-                    missing_events_estimate = [Math]::Max(0, $expected - $events)
-                    loss_records = $lossRecords; trace_bytes = $traceBytes
-                    api_accounting = $accounting
-                    event_integrity = $integrity
-                    host_events_per_second = $(if ($appSeconds -gt 0) { $events / $appSeconds } else { $null })
-                    host_queue_peak_bytes = $queuePeak
-                    host_queue_full = $queueFull
-                    host_drain_wait_ms = $drainWaitMs
-                    host_conversion_wall_ms = $conversionMs
-                    # V7: Host time after it saw the target exit. The old wall
-                    # time estimate included launch, injection and signature
-                    # checks, and is kept only for comparison.
-                    backlog_after_exit_ms = $afterExitMs
-                    wall_minus_app_ms = $wall.Elapsed.TotalMilliseconds - 1000.0 * $appSeconds
-                    host_peak_working_set_bytes = $hostPeakWs
-                    host_peak_private_bytes = $hostPeakPrivate
-                    target_peak_working_set_bytes = $targetPeakWs
-                    target_peak_private_bytes = $targetPeakPrivate
-                }
-                $results += $result
+                $result.run_assertions_passed = $true
                 Write-Report $false
                 $perSecond = ($m.per_second | ForEach-Object { "{0:N0}" -f $_ }) -join " "
                 Write-Host ("Sustained {0} ({1}): app {2:N0} it/s, events={3:N0} expected~{4:N0} missing~{5:N0} loss records={6} integrity={7}, queue peak={8:N0}B full={9} drain wait={10:N1}ms, backlog after exit={11:N0}ms, host peak private={12:N0}B, ratio={13}" -f $name, $arch, $itersPerSecond, $events, $expected, $result.missing_events_estimate, $lossRecords, $integrity, $queuePeak, $queueFull, $drainWaitMs, $result.backlog_after_exit_ms, $hostPeakPrivate, $(if ($result.throughput_ratio) { "{0:N2}x" -f $result.throughput_ratio } else { "n/a" }))

@@ -1510,7 +1510,7 @@ static void count(void) {
     num(n);
     done("framecount", hr);
 }
-static void show(int k) {
+static void view(int k) {
     void *frame = NULL;
     DWORD size[2] = {0, 0}, i, sum = 2166136261u, w, h;
     int rect[4] = {0, 0, 0, 0};
@@ -1563,7 +1563,7 @@ void entry(void) {
                 if (*p == 'c') {
                     count();
                 } else {
-                    show(*p - '0');
+                    view(*p - '0');
                 }
             }
             RELEASE(decoder);

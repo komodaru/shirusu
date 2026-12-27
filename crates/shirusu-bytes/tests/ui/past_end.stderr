@@ -5,6 +5,9 @@ error[E0080]: evaluation panicked: the read lies past the record's end
   |
  ::: src/lib.rs
   |
+  |   pub const fn array_at<const AT: usize, const L: usize, const N: usize>(
+...
+  |       const {
   | /         assert!(
   | |             AT <= N && L <= N - AT,
   | |             "the read lies past the record's end"

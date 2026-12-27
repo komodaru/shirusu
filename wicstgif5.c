@@ -4093,7 +4093,7 @@ void entry(void) {
         for (y = 0; y < size[1]; y++) {
             put("  row");
             num(y);
-            copied(frame, 0, (int)y, 100, 1);
+            copied(frame, 0, (int)y, (int)size[0], 1);
         }
         put("  back");
         copied(frame, 0, 50, 100, 1);

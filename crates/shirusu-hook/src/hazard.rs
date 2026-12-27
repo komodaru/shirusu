@@ -29,7 +29,7 @@
 //! never runs again, so it can no longer dereference the runtime. A hazard of
 //! a live thread (even one suspended for ever) is always counted.
 
-use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicPtr, AtomicU64, Ordering};
 
 use shirusu_transport_win::ThreadKey;
 
@@ -39,11 +39,21 @@ use crate::runtime::HookRuntime;
 /// entry until its thread-local runtime cache is destroyed.
 pub(crate) const HAZARD_SLOTS: usize = 1024;
 
+// Only FREE can be claimed. CLAIMED -> RETIRING reserves teardown, and
+// RETIRING -> next FREE publishes completion. The last generation retires to
+// EXHAUSTED forever instead of wrapping to a token a delayed scanner holds.
+const PHASE_MASK: u64 = 3;
+const FREE: u64 = 0;
+const CLAIMED: u64 = 1;
+const RETIRING: u64 = 2;
+
 /// One thread's published runtime. Padded so threads do not share lines.
 #[repr(align(128))]
 pub(crate) struct HazardSlot {
     runtime: AtomicPtr<HookRuntime>,
-    claimed: AtomicBool,
+    /// Monotonic claim generation and phase (low two bits). A scanner reserves
+    /// exactly the claim it inspected, not a reusable OS thread key.
+    claim_state: AtomicU64,
     /// The claiming thread's key bits (cold paths only). 0: unknown, the
     /// owner is treated as alive.
     owner: AtomicU64,
@@ -53,9 +63,46 @@ impl HazardSlot {
     const fn new() -> Self {
         Self {
             runtime: AtomicPtr::new(std::ptr::null_mut()),
-            claimed: AtomicBool::new(false),
+            claim_state: AtomicU64::new(FREE),
             owner: AtomicU64::new(0),
         }
+    }
+
+    fn try_claim(&self) -> bool {
+        let free = self.claim_state.load(Ordering::Relaxed);
+        free & PHASE_MASK == FREE
+            && self
+                .claim_state
+                .compare_exchange(free, free + CLAIMED, Ordering::AcqRel, Ordering::Relaxed)
+                .is_ok()
+    }
+
+    /// Reserve precisely this claim before clearing anything. An old thread
+    /// key can be recycled (including its truncated birth time), but the claim
+    /// token cannot. Neither a claimant nor another scanner can enter while
+    /// RETIRING is published.
+    fn reserve_retirement(&self, token: u64) -> bool {
+        token & PHASE_MASK == CLAIMED
+            && self
+                .claim_state
+                .compare_exchange(
+                    token,
+                    token + (RETIRING - CLAIMED),
+                    Ordering::AcqRel,
+                    Ordering::Relaxed,
+                )
+                .is_ok()
+    }
+
+    /// Only the successful reservation holder calls this. Publishing FREE
+    /// after clearing both fields orders the old claim's cleanup before the
+    /// next claim. A scanner that acquires the new claim cannot read the old
+    /// owner. If the scanner's token is old, its reservation CAS fails.
+    fn finish_retirement(&self, token: u64) {
+        self.owner.store(0, Ordering::Relaxed);
+        self.runtime.store(std::ptr::null_mut(), Ordering::Release);
+        let next = token.saturating_add(4 - CLAIMED);
+        self.claim_state.store(next, Ordering::Release);
     }
 }
 
@@ -63,12 +110,7 @@ static SLOTS: [HazardSlot; HAZARD_SLOTS] = [const { HazardSlot::new() }; HAZARD_
 
 /// Claim a free slot for the calling thread (management path).
 pub(crate) fn claim() -> Option<u32> {
-    let index = SLOTS.iter().position(|s| {
-        !s.claimed.load(Ordering::Relaxed)
-            && s.claimed
-                .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
-                .is_ok()
-    })?;
+    let index = SLOTS.iter().position(HazardSlot::try_claim)?;
     // Before the first publication: a scan that sees this thread's hazard
     // (after its heavy fence) finds its key. A key it misses reads as alive.
     let key = ThreadKey::current().map_or(0, ThreadKey::to_bits);
@@ -79,31 +121,35 @@ pub(crate) fn claim() -> Option<u32> {
 /// Give a slot back. Its owner must not be publishing through it.
 pub(crate) fn release(index: u32) {
     let slot = &SLOTS[index as usize];
-    slot.owner.store(0, Ordering::Relaxed);
-    slot.runtime.store(std::ptr::null_mut(), Ordering::Release);
-    slot.claimed.store(false, Ordering::Release);
+    // Only the living owner may release, and it is no longer publishing.
+    // Reserve before clearing, just as a reaper does. An unexpected failure
+    // retains the slot rather than clearing a claim we did not reserve.
+    let token = slot.claim_state.load(Ordering::Acquire);
+    if slot.reserve_retirement(token) {
+        slot.finish_retirement(token);
+    }
 }
 
 /// Withdraw `slot`'s hazard and free the slot if its owner has terminated.
 /// Returns whether it did.
 #[cold]
 fn reap_if_terminated(slot: &HazardSlot) -> bool {
+    // Read the claim token BEFORE the owner identity. The acquire pairs with
+    // the claim's publication, including the previous retirement's cleanup.
+    let token = slot.claim_state.load(Ordering::Acquire);
+    if token & PHASE_MASK != CLAIMED {
+        return false;
+    }
     let bits = slot.owner.load(Ordering::Acquire);
     if !ThreadKey::from_bits(bits).is_some_and(ThreadKey::has_terminated) {
         return false;
     }
-    // One scanner wins the withdrawal; a slot claimed anew has another key.
-    if slot
-        .owner
-        .compare_exchange(bits, 0, Ordering::AcqRel, Ordering::Relaxed)
-        .is_err()
-    {
+    // The proof belongs to this exact claim. If the OS key was reused, or
+    // another scanner already retired this claim, the token no longer matches.
+    if !slot.reserve_retirement(token) {
         return false;
     }
-    // The owner never runs again: nobody else stores to this slot until it
-    // is claimed anew, which needs `claimed` false.
-    slot.runtime.store(std::ptr::null_mut(), Ordering::Release);
-    slot.claimed.store(false, Ordering::Release);
+    slot.finish_retirement(token);
     true
 }
 
@@ -194,6 +240,174 @@ mod tests {
         release(live);
     }
 
+    #[test]
+    fn stale_scanner_cannot_retire_a_new_claim_with_the_same_key() {
+        let slot = HazardSlot::new();
+        let bits = ThreadKey::from_parts(4, 7).unwrap().to_bits();
+        let rt = std::ptr::dangling_mut::<HookRuntime>();
+        assert!(slot.try_claim());
+        slot.owner.store(bits, Ordering::Release);
+        slot.runtime.store(rt, Ordering::Release);
+        // Both scanners inspected the old owner. One retires it before the
+        // other runs its reservation CAS; the next owner has the same key.
+        let stale = slot.claim_state.load(Ordering::Acquire);
+        assert!(slot.reserve_retirement(stale));
+        assert!(!slot.try_claim());
+        slot.finish_retirement(stale);
+        assert!(slot.try_claim());
+        slot.owner.store(bits, Ordering::Release);
+        slot.runtime.store(rt, Ordering::Release);
+        let new = slot.claim_state.load(Ordering::Acquire);
+        assert_ne!(stale, new);
+        assert!(!slot.reserve_retirement(stale));
+        assert_eq!(slot.claim_state.load(Ordering::Acquire), new);
+        assert_eq!(slot.owner.load(Ordering::Acquire), bits);
+        assert_eq!(slot.runtime.load(Ordering::Acquire), rt);
+        // A fresh reservation still works; the stale one cannot win again.
+        assert!(slot.reserve_retirement(new));
+        assert!(!slot.reserve_retirement(stale));
+        slot.finish_retirement(new);
+        assert_eq!(slot.claim_state.load(Ordering::Acquire), 8);
+    }
+
+    /// Exhaustively replay all interleavings of two scanners' (inspect,
+    /// lookup, reserve, finish) steps and one new owner's (claim, publish)
+    /// steps, through the actual slot reservation methods. Lookup is a model
+    /// of a proved-dead old owner or a live same-key new owner, not an OS
+    /// lookup; the separate real-thread test below exercises that path.
+    #[test]
+    fn reused_key_generation_interleavings() {
+        fn replay(schedule: &[usize]) -> bool {
+            let slot = HazardSlot::new();
+            let key = ThreadKey::from_parts(4, 7).unwrap().to_bits();
+            let rt = std::ptr::dangling_mut::<HookRuntime>();
+            assert!(slot.try_claim());
+            slot.owner.store(key, Ordering::Release);
+            slot.runtime.store(rt, Ordering::Release);
+            let mut steps = [0; 3];
+            let mut observed = [None; 2];
+            let mut proved_dead = [false; 2];
+            let mut reserved = [false; 2];
+            let mut new_claim = None;
+            let mut new_published = false;
+            for &actor in schedule {
+                let step = steps[actor];
+                steps[actor] += 1;
+                match (actor, step) {
+                    (2, 0) => {
+                        // This ordering is feasible only if a scanner has
+                        // completed retirement of the old claim.
+                        if !slot.try_claim() {
+                            return false;
+                        }
+                        new_claim = Some(slot.claim_state.load(Ordering::Acquire));
+                    }
+                    (2, 1) => {
+                        slot.owner.store(key, Ordering::Release);
+                        slot.runtime.store(rt, Ordering::Release);
+                        new_published = true;
+                    }
+                    (0 | 1, 0) => {
+                        let token = slot.claim_state.load(Ordering::Acquire);
+                        if slot.runtime.load(Ordering::Acquire) == rt
+                            && token & PHASE_MASK == CLAIMED
+                            && slot.owner.load(Ordering::Acquire) == key
+                        {
+                            observed[actor] = Some(token);
+                        }
+                    }
+                    (0 | 1, 1) => {
+                        proved_dead[actor] = observed[actor].is_some() && new_claim.is_none();
+                    }
+                    (0 | 1, 2) => {
+                        if proved_dead[actor] {
+                            reserved[actor] =
+                                slot.reserve_retirement(observed[actor].unwrap());
+                        }
+                    }
+                    (0 | 1, 3) => {
+                        if reserved[actor] {
+                            slot.finish_retirement(observed[actor].unwrap());
+                        }
+                    }
+                    _ => unreachable!(),
+                }
+                if let Some(new) = new_claim {
+                    // A stale reservation must not even take the live
+                    // claim's token, much less clear its publication.
+                    assert_eq!(slot.claim_state.load(Ordering::Acquire), new);
+                    if new_published {
+                        assert_eq!(slot.owner.load(Ordering::Acquire), key);
+                        assert_eq!(slot.runtime.load(Ordering::Acquire), rt);
+                    }
+                }
+            }
+            new_published
+        }
+
+        fn schedules(
+            prefix: &mut Vec<usize>,
+            remaining: &mut [usize; 3],
+            counts: &mut (usize, usize),
+        ) {
+            if remaining.iter().all(|&n| n == 0) {
+                counts.0 += 1;
+                counts.1 += usize::from(replay(prefix));
+                return;
+            }
+            for actor in 0..3 {
+                if remaining[actor] != 0 {
+                    remaining[actor] -= 1;
+                    prefix.push(actor);
+                    schedules(prefix, remaining, counts);
+                    prefix.pop();
+                    remaining[actor] += 1;
+                }
+            }
+        }
+
+        let mut counts = (0, 0);
+        schedules(&mut Vec::new(), &mut [4, 4, 2], &mut counts);
+        assert_eq!(counts, (3150, 310));
+    }
+
+    #[test]
+    fn unknown_owner_is_not_retired() {
+        let slot = HazardSlot::new();
+        assert!(slot.try_claim());
+        let rt = std::ptr::dangling_mut::<HookRuntime>();
+        slot.runtime.store(rt, Ordering::Release);
+        assert!(!reap_if_terminated(&slot));
+        assert_eq!(slot.claim_state.load(Ordering::Acquire), CLAIMED);
+        assert_eq!(slot.owner.load(Ordering::Acquire), 0);
+        assert_eq!(slot.runtime.load(Ordering::Acquire), rt);
+    }
+
+    #[test]
+    fn last_claim_generation_never_wraps() {
+        let slot = HazardSlot::new();
+        let last_free = !PHASE_MASK;
+        slot.claim_state.store(last_free, Ordering::Relaxed);
+        assert!(slot.try_claim());
+        let last = last_free + CLAIMED;
+        assert_eq!(slot.claim_state.load(Ordering::Acquire), last);
+        assert!(!slot.reserve_retirement(CLAIMED));
+        slot.owner.store(4, Ordering::Release);
+        slot.runtime.store(std::ptr::dangling_mut(), Ordering::Release);
+        assert!(slot.reserve_retirement(last));
+        assert!(!slot.try_claim());
+        slot.finish_retirement(last);
+        assert_eq!(slot.claim_state.load(Ordering::Acquire), u64::MAX);
+        assert_eq!(
+            slot.claim_state.load(Ordering::Acquire) & PHASE_MASK,
+            PHASE_MASK
+        );
+        assert_eq!(slot.owner.load(Ordering::Acquire), 0);
+        assert!(slot.runtime.load(Ordering::Acquire).is_null());
+        assert!(!slot.try_claim());
+        assert!(!slot.reserve_retirement(last));
+    }
+
     /// Only one scanner withdraws a terminated owner's publication.
     #[test]
     fn racing_scanners_withdraw_a_dead_hazard_once() {
@@ -201,15 +415,31 @@ mod tests {
             // Keep this slot private so another test cannot claim it between
             // two scans and legitimately cause a second withdrawal.
             let slot = HazardSlot::new();
-            std::thread::scope(|scope| {
-                scope.spawn(|| {
-                    slot.claimed.store(true, Ordering::Relaxed);
-                    slot.owner
-                        .store(ThreadKey::current().unwrap().to_bits(), Ordering::Release);
-                    slot.runtime
-                        .store(std::ptr::dangling_mut(), Ordering::Release);
-                });
+            // Keep the OS thread object alive after join: the key's thread ID
+            // must not be recycled by the newly created scanner threads.
+            let owner_liveness = std::thread::scope(|scope| {
+                scope
+                    .spawn(|| {
+                        let liveness = shirusu_transport_win::ThreadLiveness::current().unwrap();
+                        assert!(slot.try_claim());
+                        slot.owner
+                            .store(ThreadKey::current().unwrap().to_bits(), Ordering::Release);
+                        slot.runtime
+                            .store(std::ptr::dangling_mut(), Ordering::Release);
+                        liveness
+                    })
+                    .join()
+                    .unwrap()
             });
+            assert!(owner_liveness.has_terminated());
+            #[cfg(windows)]
+            {
+                let key = ThreadKey::from_bits(slot.owner.load(Ordering::Acquire)).unwrap();
+                assert!(matches!(
+                    key.lookup(),
+                    shirusu_transport_win::KeyLookup::Opened { signaled: true, .. }
+                ));
+            }
             let start = std::sync::Barrier::new(4);
             let withdrawn = std::thread::scope(|scope| {
                 let scanners: Vec<_> = (0..4)
@@ -227,8 +457,9 @@ mod tests {
             });
             assert_eq!(withdrawn, 1);
             assert!(slot.runtime.load(Ordering::Acquire).is_null());
-            assert!(!slot.claimed.load(Ordering::Acquire));
+            assert_eq!(slot.claim_state.load(Ordering::Acquire), 4);
             assert_eq!(slot.owner.load(Ordering::Acquire), 0);
+            drop(owner_liveness);
         }
     }
 }

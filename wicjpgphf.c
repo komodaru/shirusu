@@ -666,21 +666,18 @@ static void made(int whole) {
 }
 
 void entry(void) {
-    static const DWORD fails[] = {20, 21, 22, 23, 26, 29, 33};
-    DWORD n;
+    static const DWORD which[] = {0, 2, 9, 1, 10};
+    DWORD k, n;
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     wic = factory();
     load = 1;
-    for (n = 0; n < FILES; n++) {
-        head(files[n].name, "load", load);
-        reset(n);
-        made(n == 0);
-    }
-    for (n = 0; n < sizeof(fails) / sizeof(fails[0]); n++) {
-        head(files[0].name, "fail read ", fails[n]);
-        reset(0);
-        fail_read = fails[n];
-        made(0);
+    for (k = 0; k < sizeof(which) / sizeof(which[0]); k++) {
+        for (n = 11; n < 30; n++) {
+            head(files[which[k]].name, "fail read ", n);
+            reset(which[k]);
+            fail_read = n;
+            made(0);
+        }
     }
     ExitProcess(42);
 }

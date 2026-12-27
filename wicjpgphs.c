@@ -666,16 +666,16 @@ static void made(int whole) {
 }
 
 void entry(void) {
-    static const DWORD which[] = {0, 2, 9, 1, 10};
+    static const DWORD which[] = {2, 0};
     DWORD k, n;
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     wic = factory();
     load = 1;
     for (k = 0; k < sizeof(which) / sizeof(which[0]); k++) {
-        for (n = 11; n < 30; n++) {
-            head(files[which[k]].name, "fail read ", n);
+        for (n = 40; n < 90; n++) {
+            head(files[which[k]].name, "fail seek ", n);
             reset(which[k]);
-            fail_read = n;
+            fail_seek = n;
             made(0);
         }
     }

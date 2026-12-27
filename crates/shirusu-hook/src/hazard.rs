@@ -277,24 +277,60 @@ mod tests {
     /// lookup; the separate real-thread test below exercises that path.
     #[test]
     fn reused_key_generation_interleavings() {
-        fn replay(schedule: &[usize]) -> bool {
+        #[derive(Clone, Copy)]
+        enum Scanner {
+            First,
+            Second,
+        }
+
+        impl Scanner {
+            fn index(self) -> usize {
+                match self {
+                    Self::First => 0,
+                    Self::Second => 1,
+                }
+            }
+        }
+
+        #[derive(Clone, Copy)]
+        enum Step {
+            Inspect(Scanner),
+            Lookup(Scanner),
+            Reserve(Scanner),
+            Finish(Scanner),
+            Claim,
+            Publish,
+        }
+
+        const FIRST: [Step; 4] = [
+            Step::Inspect(Scanner::First),
+            Step::Lookup(Scanner::First),
+            Step::Reserve(Scanner::First),
+            Step::Finish(Scanner::First),
+        ];
+        const SECOND: [Step; 4] = [
+            Step::Inspect(Scanner::Second),
+            Step::Lookup(Scanner::Second),
+            Step::Reserve(Scanner::Second),
+            Step::Finish(Scanner::Second),
+        ];
+        const NEW_OWNER: [Step; 2] = [Step::Claim, Step::Publish];
+
+        fn replay(schedule: &[Step]) -> bool {
             let slot = HazardSlot::new();
             let key = ThreadKey::from_parts(4, 7).unwrap().to_bits();
             let rt = std::ptr::dangling_mut::<HookRuntime>();
             assert!(slot.try_claim());
             slot.owner.store(key, Ordering::Release);
             slot.runtime.store(rt, Ordering::Release);
-            let mut steps = [0; 3];
             let mut observed = [None; 2];
             let mut proved_dead = [false; 2];
             let mut reserved = [false; 2];
             let mut new_claim = None;
             let mut new_published = false;
-            for &actor in schedule {
-                let step = steps[actor];
-                steps[actor] += 1;
-                match (actor, step) {
-                    (2, 0) => {
+            for &step in schedule {
+                match step {
+                    Step::Claim => {
                         // This ordering is feasible only if a scanner has
                         // completed retirement of the old claim.
                         if !slot.try_claim() {
@@ -302,35 +338,36 @@ mod tests {
                         }
                         new_claim = Some(slot.claim_state.load(Ordering::Acquire));
                     }
-                    (2, 1) => {
+                    Step::Publish => {
                         slot.owner.store(key, Ordering::Release);
                         slot.runtime.store(rt, Ordering::Release);
                         new_published = true;
                     }
-                    (0 | 1, 0) => {
+                    Step::Inspect(scanner) => {
                         let token = slot.claim_state.load(Ordering::Acquire);
                         if slot.runtime.load(Ordering::Acquire) == rt
                             && token & PHASE_MASK == CLAIMED
                             && slot.owner.load(Ordering::Acquire) == key
                         {
-                            observed[actor] = Some(token);
+                            observed[scanner.index()] = Some(token);
                         }
                     }
-                    (0 | 1, 1) => {
-                        proved_dead[actor] = observed[actor].is_some() && new_claim.is_none();
+                    Step::Lookup(scanner) => {
+                        let i = scanner.index();
+                        proved_dead[i] = observed[i].is_some() && new_claim.is_none();
                     }
-                    (0 | 1, 2) => {
-                        if proved_dead[actor] {
-                            reserved[actor] =
-                                slot.reserve_retirement(observed[actor].unwrap());
+                    Step::Reserve(scanner) => {
+                        let i = scanner.index();
+                        if proved_dead[i] {
+                            reserved[i] = slot.reserve_retirement(observed[i].unwrap());
                         }
                     }
-                    (0 | 1, 3) => {
-                        if reserved[actor] {
-                            slot.finish_retirement(observed[actor].unwrap());
+                    Step::Finish(scanner) => {
+                        let i = scanner.index();
+                        if reserved[i] {
+                            slot.finish_retirement(observed[i].unwrap());
                         }
                     }
-                    _ => unreachable!(),
                 }
                 if let Some(new) = new_claim {
                     // A stale reservation must not even take the live
@@ -345,29 +382,25 @@ mod tests {
             new_published
         }
 
-        fn schedules(
-            prefix: &mut Vec<usize>,
-            remaining: &mut [usize; 3],
-            counts: &mut (usize, usize),
-        ) {
-            if remaining.iter().all(|&n| n == 0) {
+        fn schedules(prefix: &mut Vec<Step>, remaining: [&[Step]; 3], counts: &mut (usize, usize)) {
+            if remaining.iter().all(|steps| steps.is_empty()) {
                 counts.0 += 1;
                 counts.1 += usize::from(replay(prefix));
                 return;
             }
-            for actor in 0..3 {
-                if remaining[actor] != 0 {
-                    remaining[actor] -= 1;
-                    prefix.push(actor);
-                    schedules(prefix, remaining, counts);
+            for (i, steps) in remaining.iter().enumerate() {
+                if let Some((&step, rest)) = steps.split_first() {
+                    let mut next = remaining;
+                    next[i] = rest;
+                    prefix.push(step);
+                    schedules(prefix, next, counts);
                     prefix.pop();
-                    remaining[actor] += 1;
                 }
             }
         }
 
         let mut counts = (0, 0);
-        schedules(&mut Vec::new(), &mut [4, 4, 2], &mut counts);
+        schedules(&mut Vec::new(), [&FIRST, &SECOND, &NEW_OWNER], &mut counts);
         assert_eq!(counts, (3150, 310));
     }
 

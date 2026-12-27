@@ -2300,6 +2300,62 @@ mod tests {
     }
 
     #[test]
+    fn managed_registration_attempts_are_not_logical_call_counts() {
+        use shirusu_transport::ring::RingReader;
+
+        let cfg = RingConfig::new(16, 512);
+        let tid = u64::from(ThreadKey::current().unwrap().id());
+        for lose_first_call in [false, true] {
+            let a = agent(1).with_registration(Registration::Managed);
+            // HookRuntime::ensure_thread_managed does this before attempting
+            // either event. No manager is running yet.
+            assert!(a.thread_begin(tid).is_none());
+            assert_eq!(a.pool.missing_calls(), 1);
+            if lose_first_call {
+                assert_eq!(
+                    a.record_enter(tid, 38, 1, 1, 0, b"a"),
+                    RecordResult::NoSlot
+                );
+                assert_eq!(
+                    a.record_leave(tid, 38, 1, 1, 0, b"b"),
+                    RecordResult::NoSlot
+                );
+                assert_eq!(a.pool.missing_calls(), 3);
+            }
+            assert_eq!(a.serve_managed(|_, _| {}), 1);
+            let call = if lose_first_call { 2 } else { 1 };
+            assert!(matches!(
+                a.record_enter(tid, 38, 1, call, 0, b"c"),
+                RecordResult::Written(WriteOutcome::Published { .. })
+            ));
+            assert!(matches!(
+                a.record_leave(tid, 38, 1, call, 0, b"d"),
+                RecordResult::Written(WriteOutcome::Published { .. })
+            ));
+            // SAFETY: only this unit test drains the local Ring.
+            let mut reader = unsafe { RingReader::new(a.thread_region(tid).unwrap(), cfg) }
+                .unwrap();
+            let batch = reader.drain_all();
+            let phases: Vec<_> = batch
+                .events
+                .iter()
+                .map(|e| (e.descriptor.kind_enum(), e.descriptor.call_id))
+                .collect();
+            assert_eq!(
+                phases,
+                [
+                    (Some(EventKind::CallEnter), call),
+                    (Some(EventKind::CallLeave), call)
+                ]
+            );
+            assert_eq!(batch.sequence_gaps, 0);
+            assert_eq!(reader.loss_counters().dropped_events, 0);
+            assert!(batch.integrity_error.is_none());
+            assert_eq!(a.pool.missing_calls(), if lose_first_call { 3 } else { 1 });
+        }
+    }
+
+    #[test]
     fn managed_pre_ring_misses_remain_distinct_from_real_overflow() {
         use shirusu_transport::ring::RingReader;
         let cfg = RingConfig::new(16, 512);

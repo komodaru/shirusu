@@ -91,6 +91,7 @@ fn usage() -> &'static str {
      \x20 capabilities [--json]           supported APIs and capture limits\n\
      \x20 coverage <trace> [--json]         per-API evidence ledger\n\
      \x20 inspect <trace> [--json]          metadata, integrity, per-API counts\n\
+     \x20 \x20 with --json: [--thread-api-id <id>] (repeat, up to 16 IDs)\n\
      \x20 dump <trace> [filters] [--json]   one line per event\n\
      \x20 export <trace> --format jsonl|parquet [--output <path>]\n\
      \x20 \x20 Parquet requires --output; see docs/parquet-export.md\n\

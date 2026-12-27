@@ -1,6 +1,93 @@
 //! `shirusu inspect` の表示（テキストと JSON）。
 
 use super::*;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Numeric identity of a selected API on one trace thread. No event payload
+/// or call history is retained; reused thread IDs are aggregated as elsewhere
+/// in inspect (the fixture keeps its distinct worker IDs alive).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct ThreadApiKey {
+    session_id: u64,
+    process_id: u64,
+    raw_pid: u32,
+    thread_id: u64,
+    api_id: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct ThreadApiCounts {
+    enter: u64,
+    leave: u64,
+    first_enter: Option<u64>,
+    first_leave: Option<u64>,
+}
+
+struct ThreadApiTally {
+    selected: BTreeSet<u32>,
+    rows: BTreeMap<ThreadApiKey, ThreadApiCounts>,
+}
+
+impl ThreadApiTally {
+    fn note(&mut self, batch: &EventBatch, e: &TraceEvent) {
+        if !self.selected.contains(&e.api_id) {
+            return;
+        }
+        let phase = shirusu_analysis::Phase::of_kind(e.kind);
+        if !matches!(
+            phase,
+            shirusu_analysis::Phase::Enter | shirusu_analysis::Phase::Leave
+        ) {
+            return;
+        }
+        let row = self
+            .rows
+            .entry(ThreadApiKey {
+                session_id: batch.session_id,
+                process_id: batch.process_id,
+                raw_pid: batch.raw_pid,
+                thread_id: batch.thread_id,
+                api_id: e.api_id,
+            })
+            .or_default();
+        if phase == shirusu_analysis::Phase::Enter {
+            row.enter += 1;
+            row.first_enter =
+                Some(row.first_enter.map_or(e.sequence, |first| first.min(e.sequence)));
+        } else {
+            row.leave += 1;
+            row.first_leave =
+                Some(row.first_leave.map_or(e.sequence, |first| first.min(e.sequence)));
+        }
+    }
+
+    fn json(&self) -> JsonValue {
+        JsonValue::Array(
+            self.rows
+                .iter()
+                .map(|(key, row)| {
+                    JsonValue::obj(vec![
+                        ("session_id", JsonValue::U64(key.session_id)),
+                        ("process_id", JsonValue::U64(key.process_id)),
+                        ("raw_pid", JsonValue::U64(u64::from(key.raw_pid))),
+                        ("thread_id", JsonValue::U64(key.thread_id)),
+                        ("api_id", JsonValue::U64(u64::from(key.api_id))),
+                        ("enter", JsonValue::U64(row.enter)),
+                        ("leave", JsonValue::U64(row.leave)),
+                        (
+                            "first_enter_sequence",
+                            row.first_enter.map_or(JsonValue::Null, JsonValue::U64),
+                        ),
+                        (
+                            "first_leave_sequence",
+                            row.first_leave.map_or(JsonValue::Null, JsonValue::U64),
+                        ),
+                    ])
+                })
+                .collect(),
+        )
+    }
+}
 
 /// inspect が表示する材料。全体読み込み ([`TraceView`]) からも、
 /// ストリーミング読み ([`shirusu_analysis::stream_trace`]) からも作れる
@@ -15,6 +102,7 @@ pub(crate) struct InspectData<'a> {
     pub(crate) blob_count: u64,
     pub(crate) blob_bytes: u64,
     pub(crate) api_stats: Vec<(String, u64, u64)>,
+    thread_api_stats: Option<JsonValue>,
 }
 
 impl<'a> InspectData<'a> {
@@ -34,6 +122,7 @@ impl<'a> InspectData<'a> {
             blob_count: view.trace.blobs.len() as u64,
             blob_bytes: view.trace.blobs.values().map(|b| b.len() as u64).sum(),
             api_stats: view.api_stats(),
+            thread_api_stats: None,
         }
     }
 }
@@ -45,6 +134,7 @@ pub(crate) struct EventTally {
     names: HashMap<u32, Option<String>>,
     threads: HashSet<(u64, u64, u64)>,
     with_global: u64,
+    thread_api: Option<ThreadApiTally>,
 }
 
 impl EventTally {
@@ -58,6 +148,9 @@ impl EventTally {
             .insert((batch.session_id, batch.process_id, batch.thread_id));
         if e.global_order.is_some() {
             self.with_global += 1;
+        }
+        if let Some(tally) = &mut self.thread_api {
+            tally.note(batch, e);
         }
         let name = self
             .names
@@ -83,9 +176,22 @@ impl EventTally {
 pub(crate) fn stream_for_inspect(
     path: &str,
 ) -> Result<(shirusu_analysis::StreamedTrace, EventTally), ToolError> {
+    stream_for_inspect_with_thread_apis(path, BTreeSet::new())
+}
+
+fn stream_for_inspect_with_thread_apis(
+    path: &str,
+    selected: BTreeSet<u32>,
+) -> Result<(shirusu_analysis::StreamedTrace, EventTally), ToolError> {
     let file = std::fs::File::open(path)
         .map_err(|e| ToolError::Runtime(format!("cannot read {path}: {e}")))?;
-    let mut tally = EventTally::default();
+    let mut tally = EventTally {
+        thread_api: (!selected.is_empty()).then(|| ThreadApiTally {
+            selected,
+            rows: BTreeMap::new(),
+        }),
+        ..Default::default()
+    };
     let streamed = shirusu_analysis::stream_trace(std::io::BufReader::new(file), |r, b, e| {
         tally.note(r, b, e)
     })
@@ -111,14 +217,32 @@ pub(crate) fn inspect_data<'a>(
             .iter()
             .map(|(k, (a, b))| (k.clone(), *a, *b))
             .collect(),
+        thread_api_stats: tally.thread_api.as_ref().map(ThreadApiTally::json),
     }
 }
 
 pub(crate) fn cmd_inspect(args: &[String]) -> Result<(), ToolError> {
     let parsed = parse_args(args, &["json"])?;
-    parsed.validate_options(&["json"])?;
+    parsed.validate_options(&["json", "thread-api-id"])?;
+    let selected = parsed
+        .opts_all("thread-api-id")
+        .into_iter()
+        .map(|id| {
+            id.parse::<u32>()
+                .map_err(|_| ToolError::Usage("invalid --thread-api-id".into()))
+        })
+        .collect::<Result<BTreeSet<_>, _>>()?;
+    if selected.len() > 16 || (!selected.is_empty() && !parsed.has("json")) {
+        return Err(ToolError::Usage(
+            "--thread-api-id requires --json and at most 16 distinct IDs".into(),
+        ));
+    }
     let path = trace_path_arg(&parsed)?;
-    let (streamed, tally) = stream_for_inspect(&path)?;
+    let (streamed, tally) = if selected.is_empty() {
+        stream_for_inspect(&path)?
+    } else {
+        stream_for_inspect_with_thread_apis(&path, selected)?
+    };
     let data = inspect_data(&streamed, &tally);
     if parsed.has("json") {
         println!("{}", inspect_json(&path, &data).render_pretty());
@@ -442,7 +566,7 @@ pub(crate) fn inspect_json(path: &str, d: &InspectData) -> JsonValue {
             ])
         })
         .collect();
-    JsonValue::obj(vec![
+    let mut fields = vec![
         ("file", JsonValue::Str(path.to_string())),
         ("session_id", JsonValue::U64(trace.header.session_id)),
         (
@@ -550,7 +674,11 @@ pub(crate) fn inspect_json(path: &str, d: &InspectData) -> JsonValue {
             ]),
         ),
         ("api_stats", JsonValue::Array(apis)),
-    ])
+    ];
+    if let Some(stats) = &d.thread_api_stats {
+        fields.push(("thread_api_stats", stats.clone()));
+    }
+    JsonValue::obj(fields)
 }
 
 #[cfg(test)]
@@ -648,5 +776,127 @@ mod tests {
             inspect_json(path, &got).render(),
             inspect_json(path, &expected).render()
         );
+        assert!(got.thread_api_stats.is_none());
+        let (streamed, tally) =
+            stream_for_inspect_with_thread_apis(path, BTreeSet::from([1, 99])).unwrap();
+        let data = inspect_data(&streamed, &tally);
+        let rows = tally.thread_api.as_ref().unwrap();
+        assert_eq!(rows.rows.len(), 3);
+        for thread_id in 1..=3 {
+            assert_eq!(
+                rows.rows.get(&ThreadApiKey {
+                    session_id: 3,
+                    process_id: 1,
+                    raw_pid: 9,
+                    thread_id,
+                    api_id: 1,
+                }),
+                Some(&ThreadApiCounts {
+                    enter: 2,
+                    leave: 2,
+                    first_enter: Some(1),
+                    first_leave: Some(2),
+                })
+            );
+        }
+        assert_eq!(data.api_stats, expected.api_stats);
+        assert_eq!(data.total_events, expected.total_events);
+        assert_eq!(data.thread_api_stats, Some(rows.json()));
+        assert!(
+            inspect_json(path, &data)
+                .render()
+                .contains("\"thread_api_stats\"")
+        );
+    }
+
+    #[test]
+    fn thread_api_tally_uses_numeric_identity_and_only_enter_leave() {
+        let mut tally = ThreadApiTally {
+            selected: BTreeSet::from([38]),
+            rows: BTreeMap::new(),
+        };
+        let mut batch = EventBatch {
+            session_id: 1,
+            process_id: 2,
+            raw_pid: 3,
+            thread_id: 4,
+            qpc_frequency: 1000,
+            events: vec![],
+        };
+        let mut event = TraceEvent {
+            kind: 1,
+            sequence: 9,
+            timestamp_qpc: 9,
+            call_id: 1,
+            parent_call_id: 0,
+            api_id: 38,
+            schema_id: 0,
+            capture: EventCapture::Captured,
+            payload: PayloadRef::None,
+            args: None,
+            global_order: None,
+        };
+        tally.note(&batch, &event);
+        event.sequence = 7;
+        tally.note(&batch, &event); // minimum sequence, not visitation order
+        event.kind = 2;
+        event.sequence = 10;
+        tally.note(&batch, &event);
+        event.kind = 7; // aborted, not a Leave
+        tally.note(&batch, &event);
+        event.api_id = 72; // unselected
+        event.kind = 1;
+        tally.note(&batch, &event);
+        event.api_id = 38;
+        batch.process_id = 5; // same thread ID, distinct process
+        tally.note(&batch, &event);
+        assert_eq!(tally.rows.len(), 2);
+        assert_eq!(
+            tally.rows.get(&ThreadApiKey {
+                session_id: 1,
+                process_id: 2,
+                raw_pid: 3,
+                thread_id: 4,
+                api_id: 38,
+            }),
+            Some(&ThreadApiCounts {
+                enter: 2,
+                leave: 1,
+                first_enter: Some(7),
+                first_leave: Some(10),
+            })
+        );
+        assert_eq!(
+            tally.rows.get(&ThreadApiKey {
+                session_id: 1,
+                process_id: 5,
+                raw_pid: 3,
+                thread_id: 4,
+                api_id: 38,
+            }),
+            Some(&ThreadApiCounts {
+                enter: 1,
+                leave: 0,
+                first_enter: Some(10),
+                first_leave: None,
+            })
+        );
+    }
+
+    #[test]
+    fn thread_api_option_is_numeric_bounded_and_json_only() {
+        for args in [
+            vec!["--thread-api-id", "38", "unused.trace"],
+            vec!["--json", "--thread-api-id", "not-a-number", "unused.trace"],
+        ] {
+            let args: Vec<_> = args.into_iter().map(str::to_owned).collect();
+            assert!(matches!(cmd_inspect(&args), Err(ToolError::Usage(_))));
+        }
+        let mut args = vec!["--json".to_owned(), "unused.trace".to_owned()];
+        for id in 1..=17 {
+            args.push("--thread-api-id".to_owned());
+            args.push(id.to_string());
+        }
+        assert!(matches!(cmd_inspect(&args), Err(ToolError::Usage(_))));
     }
 }

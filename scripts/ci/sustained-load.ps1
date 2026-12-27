@@ -56,6 +56,88 @@ $buildScript = Join-Path $work "build.cmd"
 @("@echo off", "call $compile") | Set-Content -Encoding ascii $buildScript
 Invoke-Native { cmd /d /c $buildScript } "sustained load fixture ($arch)"
 
+# Resolve numeric IDs from the actual capture binary's catalog, not from a
+# hard-coded metadata order. This runs outside every measured capture.
+$catalogResult = Invoke-NativeCaptured -FilePath $cli -ArgumentList @("capabilities", "--json") -TimeoutSeconds 60
+if ($catalogResult.ExitCode -ne 0) { throw "could not read API catalog" }
+$catalog = $catalogResult.Output | ConvertFrom-Json
+$apiIds = [ordered]@{}
+foreach ($api in @("GetCurrentProcessId", "HeapAlloc", "HeapFree", "Sleep")) {
+    $matchesApi = @($catalog.apis | Where-Object { $_.module -ieq "kernel32.dll" -and $_.function -ceq $api })
+    if ($matchesApi.Count -ne 1) { throw "expected one catalog entry for $api" }
+    $apiIds[$api] = [uint32]$matchesApi[0].id
+}
+$threadApiArgs = @()
+foreach ($id in $apiIds.Values) { $threadApiArgs += @("--thread-api-id", "$id") }
+
+function Get-ThreadAccounting($measurement, $inspect, $accounting, $apiIds) {
+    if ($null -eq $measurement.thread_calls -or $null -eq $inspect.thread_api_stats) {
+        throw "missing per-thread accounting inputs"
+    }
+    $workers = @($measurement.thread_calls)
+    $stats = @($inspect.thread_api_stats)
+    if ($workers.Count -ne $measurement.threads) { throw "wrong fixture thread count" }
+    if ($accounting.Count -ne $apiIds.Count) { throw "wrong counted API set" }
+    $seen = [System.Collections.Generic.HashSet[uint64]]::new()
+    [uint64]$iterations = 0
+    foreach ($worker in $workers) {
+        [uint64]$tid = $worker.thread_id
+        if ($tid -eq 0 -or -not $seen.Add($tid)) { throw "invalid or duplicate fixture thread ID" }
+        $iterations += [uint64]$worker.iterations
+    }
+    if ($iterations -ne [uint64]$measurement.iterations) { throw "per-thread iteration totals disagree" }
+    # This fixture captures exactly one process; never match only a TID
+    # across different sessions/processes.
+    if (@($stats | Select-Object session_id, process_id, raw_pid -Unique).Count -gt 1) {
+        throw "ambiguous process identity in per-thread capture"
+    }
+    $rows = @()
+    foreach ($row in $accounting) {
+        $api = $row.api
+        if ($null -eq $apiIds[$api]) { throw "unknown counted API" }
+        [uint32]$id = $apiIds[$api]
+        $apiStats = @($stats | Where-Object { [uint32]$_.api_id -eq $id })
+        [uint64]$sumCalled = 0
+        [uint64]$sumEnter = 0
+        [uint64]$sumLeave = 0
+        foreach ($stat in $apiStats) {
+            $sumEnter += [uint64]$stat.enter
+            $sumLeave += [uint64]$stat.leave
+        }
+        # Numeric and existing global-name tally come from the same streamed
+        # events; equality catches an accidental filter/catalog mismatch.
+        if ($sumEnter -ne [uint64]$row.enter -or $sumLeave -ne [uint64]$row.leave) {
+            throw "per-thread captured totals disagree for API ID $id"
+        }
+        foreach ($worker in $workers) {
+            [uint64]$tid = $worker.thread_id
+            $count = $worker.calls.PSObject.Properties[$api]
+            if ($null -eq $count) { throw "missing fixture call count for API ID $id" }
+            [uint64]$called = $count.Value
+            $sumCalled += $called
+            $observed = @($apiStats | Where-Object { [uint64]$_.thread_id -eq $tid })
+            if ($observed.Count -gt 1) { throw "duplicate captured thread/API row" }
+            [uint64]$enter = 0
+            [uint64]$leave = 0
+            $firstEnter = $null
+            $firstLeave = $null
+            if ($observed.Count -eq 1) {
+                $enter = [uint64]$observed[0].enter
+                $leave = [uint64]$observed[0].leave
+                $firstEnter = $observed[0].first_enter_sequence
+                $firstLeave = $observed[0].first_leave_sequence
+            }
+            $rows += [ordered]@{
+                thread_id = $tid; api_id = $id; called = $called; enter = $enter; leave = $leave
+                difference = [long]$enter - [long]$called
+                first_enter_sequence = $firstEnter; first_leave_sequence = $firstLeave
+            }
+        }
+        if ($sumCalled -ne [uint64]$row.called) { throw "per-thread fixture totals disagree for API ID $id" }
+    }
+    return $rows
+}
+
 function Get-ConfigValue([string]$config, [string]$key) {
     if ($config -match "(?:^|; )$key=(\d+)") { return [double]$Matches[1] }
     return $null
@@ -147,7 +229,7 @@ try {
                 $traceBytes = (Get-Item $trace).Length
                 # V2: read the Trace back with the product's own Reader before
                 # deleting it (unpaced traces reach gigabytes).
-                $inspected = Invoke-NativeCaptured -FilePath $cli -ArgumentList @("inspect", "--json", $trace) -TimeoutSeconds ([Math]::Max(900, 3 * $run.seconds)) -DumpDirectory $diagnostics
+                $inspected = Invoke-NativeCaptured -FilePath $cli -ArgumentList (@("inspect", "--json") + $threadApiArgs + @($trace)) -TimeoutSeconds ([Math]::Max(900, 3 * $run.seconds)) -DumpDirectory $diagnostics
                 # inspect exits 1 for a readable trace that lost events.
                 if ($inspected.ExitCode -notin @(0, 1)) { throw "inspect could not read the sustained trace ($($inspected.ExitCode))" }
                 $inspect = $inspected.Output | ConvertFrom-Json
@@ -176,6 +258,15 @@ try {
                             $accounting += [ordered]@{ api = $api; called = $called; enter = $entered; leave = $left; class = $class; difference = $entered - $called }
                         }
                     }
+                    $threadAccounting = @()
+                    $threadAccountingError = $null
+                    try {
+                        $threadAccounting = @(Get-ThreadAccounting $m $inspect $accounting $apiIds)
+                    } catch {
+                        # Preserve the original assertions and their failure
+                        # precedence even when the new diagnostic disagrees.
+                        $threadAccountingError = $_.Exception.Message
+                    }
                     $result = [ordered]@{
                         run = $name; seconds = $run.seconds; rate = $run.rate
                         threads = $run.threads
@@ -193,6 +284,11 @@ try {
                         run_assertions_passed = $false
                         accounting_observed = ($null -ne $m.calls)
                         api_accounting = $accounting
+                        thread_accounting_observed = ($null -eq $threadAccountingError)
+                        thread_accounting_error = $threadAccountingError
+                        thread_accounting = $threadAccounting
+                        fixture_thread_calls = @($m.thread_calls)
+                        observed_thread_api_stats = @($inspect.thread_api_stats)
                         fixture_threads = $m.threads
                         inspected_threads = $inspect.threads
                         inspected_events = $inspect.events
@@ -248,6 +344,7 @@ try {
                 } else {
                     throw "measurement.json has no per-API call counts"
                 }
+                if ($null -ne $threadAccountingError) { throw "per-thread diagnostic failed: $threadAccountingError" }
                 $result.run_assertions_passed = $true
                 Write-Report $false
                 $perSecond = ($m.per_second | ForEach-Object { "{0:N0}" -f $_ }) -join " "

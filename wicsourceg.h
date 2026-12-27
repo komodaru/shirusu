@@ -123,12 +123,6 @@ static HRESULT WINAPI my_palette(void *this, void *palette) {
     return CALL2(palette, PALETTE_CUSTOM, colors, 4);
 }
 
-/* `to` に書いてよい大きさ。WIC の一時の場所は渡された大きさまで (超えると Windows のヒープが壊れる)。
- * 自分の `pixels` は大きさを超える書き込みも記録に出るので、末尾まで。 */
-static DWORD writable(const unsigned char *to, DWORD size) {
-    return to >= pixels && to < pixels + sizeof pixels ? (DWORD)(pixels + sizeof pixels - to) : size;
-}
-
 static HRESULT WINAPI my_copy(void *this, const WICRECT *rect, UINT stride, UINT size, unsigned char *to) {
     DWORD row, i, bits = formats[format_at].bits;
     (void)this;
@@ -155,6 +149,11 @@ static HRESULT WINAPI my_copy(void *this, const WICRECT *rect, UINT stride, UINT
         number((DWORD)(to - pixels));
     } else {
         put(",temp");
+        /* 渡された段の幅より広い矩形は、WIC の場所を超えて書くことになり、Windows のヒープが壊れる。この印がある記録は
+         * sake-lint (guest-overrun) が拒む。 */
+        if (((DWORD)rect->w * bits + 7) / 8 > stride) {
+            put(",overrun");
+        }
     }
     HRESULT answered = 0;
     if (fail_at == COPIED && copies_left-- == 0) {
@@ -165,7 +164,7 @@ static HRESULT WINAPI my_copy(void *this, const WICRECT *rect, UINT stride, UINT
     }
     for (row = 0; to != NULL && row < (DWORD)rect->h && row < 64 && (DWORD)rect->w < 256; row++) {
         for (i = 0; i < ((DWORD)rect->w * bits + 7) / 8; i++) {
-            if (stride < 0x1000 && row * stride + i < 2048 && row * stride + i < writable(to, size)) {
+            if (stride < 0x1000 && row * stride + i < 2048) {
                 to[row * stride + i] = (unsigned char)(((DWORD)rect->x * bits / 8 + i) * 7 + ((DWORD)rect->y + row) * 13 + 1);
             }
         }

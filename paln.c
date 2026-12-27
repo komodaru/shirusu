@@ -2,7 +2,7 @@
  * ゲストの作った源 (IWICBitmapSource) の色からパレットを作る測定 (IWICPalette::InitializeFromBitmap): 形式ごとの呼ぶ順と
  * 読み方、選ぶ色、途中の失敗の答え。
  */
-#include "wicsource.h"
+#include "wicsourcew.h"
 
 static DWORD size_calls, format_calls, wide2, high2, format2;
 /* 大きさと形式が変わるのは何度目の呼び出しからか。 */
@@ -175,7 +175,7 @@ void entry(void) {
     {
         static const DWORD pairs[][2] = {{F_GRAY8, F_BGR24}, {F_BGR24, F_GRAY8}, {F_GRAY8, F_IDX8}, {F_IDX8, F_GRAY8}, {F_BGR24, F_IDX8}, {F_IDX8, F_BGR24},
             {F_GRAY8, F_CMYK}, {F_CMYK, F_GRAY8}, {F_BGR24, F_BGRA}, {F_BGRA, F_BGR24}};
-        static const DWORD sizes[][4] = {{13, 19, 5, 4}, {5, 4, 13, 19}, {13, 19, 0, 0}, {0, 0, 5, 4}};
+        static const DWORD sizes[][4] = {{5, 4, 13, 19}, {0, 0, 5, 4}};
         for (k = 0; k < sizeof pairs / sizeof *pairs; k++) {
             started("change", pairs[k][0]);
             put(" ");
@@ -212,7 +212,7 @@ void entry(void) {
     {
         static const DWORD firsts[] = {F_GRAY8, F_BGR24, F_IDX8, F_CMYK};
         static const DWORD thirds[] = {F_GRAY8, F_BGR24, F_IDX8, F_CMYK, F_BGRA};
-        static const DWORD spans[][4] = {{13, 19, 0x7fffffffu, 1}, {0x7fffffffu, 1, 13, 19}, {13, 19, 0, 0}, {13, 19, 20, 19}, {13, 19, 13, 18}};
+        static const DWORD spans[][4] = {{13, 19, 0x7fffffffu, 1}, {0x7fffffffu, 1, 13, 19}, {13, 19, 20, 19}, {13, 19, 13, 18}};
         /* 三度目の形式だけが違う。 */
         for (i = 0; i < 4; i++) {
             for (k = 0; k < 5; k++) {

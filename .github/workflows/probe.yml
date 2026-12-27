@@ -7,7 +7,7 @@ permissions:
 jobs:
   probe:
     runs-on: windows-2025
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - shell: bash
@@ -29,6 +29,7 @@ jobs:
             echo "$g exit=$?"
             set -e
             sha256sum $g.txt
+            echo "RUNS $g $(for i in $(seq 40); do set +e; ./$g.exe > rep.txt; echo -n "$?:$(wc -c < rep.txt) "; set -e; done | tr ' ' '\n' | sort | uniq -c | tr '\n' ' ')"
             echo BEGIN-$g
             gzip -9c $g.txt | base64 -w 4000
             echo END-$g

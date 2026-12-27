@@ -2,7 +2,7 @@
  * ゲストの作った源 (IWICBitmapSource) の色からパレットを作る測定 (IWICPalette::InitializeFromBitmap): 形式ごとの呼ぶ順と
  * 読み方、選ぶ色、途中の失敗の答え。
  */
-#include "wicsourceb.h"
+#include "wicsource.h"
 
 static DWORD size_calls, format_calls, wide2, high2, format2;
 /* 大きさと形式が変わるのは何度目の呼び出しからか。 */

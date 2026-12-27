@@ -118,6 +118,15 @@ pub struct ColdAttempt {
     pub call_id: u64,
 }
 
+/// Immutable per-Agent destination. A late callback from an older attached
+/// session can only publish to its original view, even during a new attach.
+#[derive(Clone, Copy)]
+enum ColdSink {
+    Sidecar(&'static cold_sidecar::MappingWords),
+    #[cfg(test)]
+    Test(fn(ColdAttempt)),
+}
+
 /// Agent 全体。SlotPool と、Slot ごとの共有領域・書き手を管理する。
 pub struct Agent {
     /// TLS キャッシュの照合用 ID (Agent インスタンスごとに一意)。
@@ -180,7 +189,7 @@ pub struct Agent {
     manager: std::sync::OnceLock<std::thread::Thread>,
     /// 管理スレッドが回っている間 true。止めた後は誰も待たない。
     manager_running: AtomicBool,
-    cold_diagnostic: Option<fn(ColdAttempt)>,
+    cold_diagnostic: Option<ColdSink>,
     /// Test-only fixed termination point (debug builds): after this many
     /// owner fast-path entries on one thread, call the hook while holding
     /// the fast path, before writing. Used once per process.
@@ -412,11 +421,17 @@ pub fn current_thread_capture_available() -> bool {
 }
 
 impl Agent {
-    /// Install before capture. Sink must be bounded, lock-free, allocation-
-    /// free, and must not call intercepted APIs. Never invoked on a successful
-    /// cached publication.
-    pub fn with_cold_diagnostic(mut self, sink: Option<fn(ColdAttempt)>) -> Self {
-        self.cold_diagnostic = sink;
+    /// Install before capture. The exact session's initialized diagnostic
+    /// view is immutable for this Agent and has process lifetime. No I/O,
+    /// allocation or lock is performed on a successful cached publication.
+    pub fn with_cold_diagnostic(mut self, words: Option<&'static cold_sidecar::MappingWords>) -> Self {
+        self.cold_diagnostic = words.map(ColdSink::Sidecar);
+        self
+    }
+
+    #[cfg(test)]
+    fn with_test_cold_diagnostic(mut self, sink: fn(ColdAttempt)) -> Self {
+        self.cold_diagnostic = Some(ColdSink::Test(sink));
         self
     }
 
@@ -424,14 +439,19 @@ impl Agent {
         if let Some(sink) = self.cold_diagnostic {
             let memo = NO_SLOT.try_with(Cell::get).ok().flatten()
                 .filter(|p| p.matches(self.id, thread_id));
-            sink(ColdAttempt {
+            let attempt = ColdAttempt {
                 thread_id,
                 ordinal: memo.map_or(0, |p| p.misses),
                 reason: memo.map_or(ColdReason::Unknown, |p| p.reason),
                 event,
                 api_id,
                 call_id,
-            });
+            };
+            match sink {
+                ColdSink::Sidecar(words) => cold_sidecar::push(words, attempt),
+                #[cfg(test)]
+                ColdSink::Test(sink) => sink(attempt),
+            }
         }
     }
 
@@ -2531,7 +2551,7 @@ mod tests {
             RECEIPTS.with(|rows| rows.borrow_mut().push(attempt));
         }
         let a = agent(1).with_registration(Registration::Managed)
-            .with_cold_diagnostic(Some(sink));
+            .with_test_cold_diagnostic(sink);
         let tid = u64::from(ThreadKey::current().unwrap().id());
         assert!(a.thread_begin(tid).is_none());
         assert_eq!(a.record_enter(tid, 38, 1, 1, 0, b"a"), RecordResult::NoSlot);
@@ -2550,6 +2570,34 @@ mod tests {
             assert_eq!(rows.iter().map(|row| row.reason).collect::<Vec<_>>(),
                 [ColdReason::ManagerUnavailable, ColdReason::RetryNotDue, ColdReason::RetryNotDue]);
         });
+    }
+
+    #[test]
+    fn cold_attempts_remain_bound_to_original_session_after_reattach() {
+        fn view(session: u64) -> &'static cold_sidecar::MappingWords {
+            let words = Box::leak(Box::new(std::array::from_fn(|_| AtomicU64::new(0))));
+            cold_sidecar::initialize(words, session, 9);
+            words
+        }
+        let older = view(71);
+        let newer = view(72);
+        let tid = u64::from(ThreadKey::current().unwrap().id());
+        let first = agent(1).with_registration(Registration::Managed).with_cold_diagnostic(Some(older));
+        let second = agent(1).with_registration(Registration::Managed).with_cold_diagnostic(Some(newer));
+        assert!(first.thread_begin(tid).is_none());
+        assert!(second.thread_begin(tid).is_none());
+        // A late first-session callback after the second Agent has begun
+        // must never be attributed to the second session.
+        assert_eq!(first.record_enter(tid, 38, 1, 91, 0, b"a"), RecordResult::NoSlot);
+        assert_eq!(second.record_enter(tid, 72, 1, 92, 0, b"b"), RecordResult::NoSlot);
+        let at = cold_sidecar::HEADER_WORDS + cold_sidecar::ROW_WORDS;
+        for (rows, session, api, call) in [(older, 71, 38, 91), (newer, 72, 72, 92)] {
+            assert_eq!(rows[2].load(Ordering::Acquire), session);
+            assert_eq!(rows[5].load(Ordering::Acquire), 2);
+            assert_eq!(rows[at].load(Ordering::Acquire), 2);
+            assert_eq!(rows[at + 5].load(Ordering::Relaxed), api);
+            assert_eq!(rows[at + 6].load(Ordering::Relaxed), call);
+        }
     }
 
     #[test]

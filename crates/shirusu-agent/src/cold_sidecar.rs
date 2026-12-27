@@ -6,7 +6,7 @@
 //! or pointers. Read only after target exit; partial means evidence is missing,
 //! never that capture succeeded. A reader must validate exact length/header.
 use super::ColdAttempt;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 pub const MAGIC: u64 = 0x3144_4c4f_4352_4853;
 pub const VERSION: u64 = 1;
@@ -14,6 +14,19 @@ pub const CAPACITY: usize = 4096;
 pub const HEADER_WORDS: usize = 8;
 pub const ROW_WORDS: usize = 7;
 pub const WORDS: usize = HEADER_WORDS + CAPACITY * ROW_WORDS;
+pub type MappingWords = [AtomicU64; WORDS];
+
+/// Diagnostic views are deliberately process-lifetime: no unmapping in a
+/// Detour or a late Agent reference. Multiple attaches are allowed, but the
+/// lifetime allocation is capped (about 3.5 MiB at the current capacity).
+pub const MAX_MAPPINGS_PER_PROCESS: usize = 16;
+
+/// Called only during optional initialization, before hooks. Never wrap or
+/// reuse a reservation, including on a subsequent file/mapping error.
+pub fn reserve_mapping(reservations: &AtomicUsize) -> Option<usize> {
+    reservations.try_update(Ordering::Relaxed, Ordering::Relaxed,
+        |n| (n < MAX_MAPPINGS_PER_PROCESS).then(|| n + 1)).ok()
+}
 
 pub fn initialize(words: &[AtomicU64; WORDS], session: u64, pid: u32) {
     // Mapping is freshly created and exclusive until the sink is published.
@@ -60,6 +73,36 @@ mod tests {
     use super::*;
     use crate::ColdReason;
     use shirusu_transport::descriptor::EventKind;
+
+    #[test]
+    fn lifetime_mapping_reservation_is_bounded_even_across_concurrent_attaches() {
+        let reservations = AtomicUsize::new(0);
+        let successes = AtomicUsize::new(0);
+        let observed = AtomicUsize::new(0);
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                let reservations = &reservations;
+                let successes = &successes;
+                let observed = &observed;
+                scope.spawn(move || {
+                    for _ in 0..16 {
+                        if let Some(ordinal) = reserve_mapping(reservations) {
+                            successes.fetch_add(1, Ordering::Relaxed);
+                            let bit = 1usize << ordinal;
+                            assert_eq!(observed.fetch_or(bit, Ordering::Relaxed) & bit, 0);
+                        }
+                    }
+                });
+            }
+        });
+        assert_eq!(successes.load(Ordering::Relaxed), MAX_MAPPINGS_PER_PROCESS);
+        assert_eq!(reservations.load(Ordering::Relaxed), MAX_MAPPINGS_PER_PROCESS);
+        assert_eq!(observed.load(Ordering::Relaxed), (1usize << MAX_MAPPINGS_PER_PROCESS) - 1);
+        assert_eq!(reserve_mapping(&reservations), None);
+        let invalid = AtomicUsize::new(usize::MAX);
+        assert_eq!(reserve_mapping(&invalid), None);
+        assert_eq!(invalid.load(Ordering::Relaxed), usize::MAX);
+    }
 
     #[test]
     fn exact_committed_numeric_rows_and_bounded_overflow() {

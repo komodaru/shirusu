@@ -112,6 +112,7 @@ jobs:
             target/ci-diagnostics/native-performance-*.json
             target/ci-diagnostics/native-performance-phases-*.txt
             target/ci-diagnostics/sustained-load-*.json
+            target/ci-diagnostics/reattach-cold.json
             target/ci-diagnostics/real-apps-*.json
             target/ci-diagnostics/real-*-compare.json
           if-no-files-found: ignore

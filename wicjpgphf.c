@@ -665,19 +665,27 @@ static void made(int whole) {
     }
 }
 
+struct fail { DWORD file, seek, at; };
+
 void entry(void) {
-    static const DWORD which[] = {2, 0};
-    DWORD k, n;
+    /* files の番目、移動の失敗か、何番目の呼び出しか。 */
+    static const struct fail fails[] = {
+        {0, 0, 14}, {0, 0, 18}, {0, 0, 19}, {0, 0, 23}, {2, 0, 14}, {2, 0, 15}, {2, 0, 23}, {9, 0, 15}, {10, 0, 22}, {10, 0, 27}, {10, 0, 28},
+        {2, 1, 61}, {2, 1, 62}, {2, 1, 63}, {2, 1, 64}, {2, 1, 89}, {0, 1, 74}, {0, 1, 75}, {0, 1, 76},
+    };
+    DWORD n;
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     wic = factory();
     load = 1;
-    for (k = 0; k < sizeof(which) / sizeof(which[0]); k++) {
-        for (n = 40; n < 90; n++) {
-            head(files[which[k]].name, "fail seek ", n);
-            reset(which[k]);
-            fail_seek = n;
-            made(0);
+    for (n = 0; n < sizeof(fails) / sizeof(fails[0]); n++) {
+        head(files[fails[n].file].name, fails[n].seek ? "fail seek " : "fail read ", fails[n].at);
+        reset(fails[n].file);
+        if (fails[n].seek) {
+            fail_seek = fails[n].at;
+        } else {
+            fail_read = fails[n].at;
         }
+        made(0);
     }
     ExitProcess(42);
 }

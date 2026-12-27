@@ -31,6 +31,8 @@ static ALLOCATOR: shirusu_hook::alloc_reserve::ReserveAllocator =
 
 #[cfg(windows)]
 mod diagnostics;
+#[cfg(any(windows, test))]
+mod manager_startup;
 
 pub const STATUS_OK: u32 = 0;
 pub const STATUS_BAD_BOOTSTRAP: u32 = 1;
@@ -260,12 +262,17 @@ mod win {
     fn start_manager(rt: &Arc<HookRuntime>) -> bool {
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let (run_rt, run_stop) = (Arc::clone(rt), Arc::clone(&stop));
+        let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel(1);
         let spawned = std::thread::Builder::new()
             .name("shirusu-registration".into())
             .spawn(move || {
                 // The Agent's own thread: everything it calls passes through
                 // the Detours unrecorded.
                 let _guard = shirusu_hook::runtime::ReentrancyGuard::try_enter();
+                if !run_stop.load(std::sync::atomic::Ordering::Acquire) {
+                    crate::manager_startup::first_manager_pass(&run_rt, ready_tx);
+                    std::thread::park_timeout(MANAGER_IDLE);
+                }
                 while !run_stop.load(std::sync::atomic::Ordering::Acquire) {
                     run_rt.manage();
                     std::thread::park_timeout(MANAGER_IDLE);
@@ -275,7 +282,7 @@ mod win {
         let Ok(thread) = spawned else {
             return false;
         };
-        let _ = rt.agent().set_manager_thread(thread.thread().clone());
+        let manager_thread = thread.thread().clone();
         *MANAGER
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Manager {
@@ -283,7 +290,15 @@ mod win {
             thread,
             rt: Arc::clone(rt),
         });
-        true
+        // STATE and MANAGER locks are not held while waiting; only CONTROL
+        // serializes init/shutdown. The worker's first manage pass does not
+        // depend on manager_running, and the dedicated init thread is not
+        // under Loader Lock. On timeout the existing MANAGER owns the late
+        // worker: it can poll/serve, but no Detour waits for an unready worker.
+        crate::manager_startup::publish_ready_manager(
+            rt.agent(), manager_thread, ready_rx,
+            crate::manager_startup::MANAGER_STARTUP_WAIT,
+        )
     }
 
     fn stop_manager() {
@@ -790,8 +805,10 @@ mod win {
             internal_hooks: InlineHooks::Installed(internal_hook_outcome.installed),
             callbacks: InlineHooks::Installed(callback_outcome.installed),
         });
-        // Without the manager no thread registers: every call is counted
-        // missing (Capture Coverage shows it), and the hooks still pass through.
+        // Do not announce service-ready init while merely having a spawned
+        // thread. If startup fails/times out, unserved calls remain explicit
+        // Capture Coverage misses and the hooks still pass through; a late
+        // worker can offer Rings without enabling the bounded wait.
         let _ = start_manager(&rt);
         // This is the dedicated remote injection worker, not an application
         // thread. Its return through ExitThread must not become an unmatched

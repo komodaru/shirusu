@@ -467,7 +467,8 @@ mod win {
                 // itself (thread table, seen set, writer claim): the manager
                 // thread started below does, so a thread terminated inside a
                 // Detour cannot leave a shared lock held.
-                .with_registration(shirusu_agent::Registration::Managed),
+                .with_registration(shirusu_agent::Registration::Managed)
+                .with_cold_diagnostic(crate::diagnostics::prepare_cold(b.session_id)),
         );
         #[cfg(all(debug_assertions, windows))]
         let agent = match test_writer_stall_after() {

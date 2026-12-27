@@ -21,7 +21,7 @@
 use crate::trace_convert::{RecordMode, TraceBatchContext, TraceRecorder};
 pub use crate::trace_pipeline::HostPipelineStats;
 use crate::trace_pipeline::{RingValidation, SharedDrainWorker, TracePipeline};
-use crate::{CommittedRangeCollector, DrainWorker, IntegrityLevel, IntegrityReport};
+use crate::{CommittedRangeCollector, DrainWorker, IntegrityLevel, IntegrityReport, OwnerEvidence};
 use shirusu_trace::proto::{CaptureEnvironment, ProfileSummary};
 use shirusu_trace::writer::{Durability, WriterOptions};
 use shirusu_transport::ring::SharedRegion;
@@ -391,11 +391,40 @@ fn combine_reports(reports: &[IntegrityReport]) -> IntegrityReport {
     out
 }
 
+const OWNER_DIAGNOSTIC_CAP: usize = 4096;
+struct OwnerDiagnostic {
+    path: PathBuf,
+    rows: Vec<[u64; 6]>,
+    overflow: bool,
+}
+impl OwnerDiagnostic {
+    fn note(&mut self, process_id: u64, raw_pid: u32, writer_id: u64, evidence: OwnerEvidence) {
+        if self.rows.len() == OWNER_DIAGNOSTIC_CAP { self.overflow = true; return; }
+        let (generation, raw_tid, status) = match evidence {
+            OwnerEvidence::Observed { generation, raw_tid } => (generation, raw_tid, 1),
+            OwnerEvidence::Conflicting => (0, 0, 2),
+            OwnerEvidence::Disabled | OwnerEvidence::Unknown => (0, 0, 0),
+        };
+        self.rows.push([process_id, u64::from(raw_pid), writer_id, generation, raw_tid, status]);
+    }
+    fn write(&self, session: u64) -> std::io::Result<()> {
+        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&self.path)?;
+        for word in [0x3152_4e57_4f52_4853u64, 1, session, self.rows.len() as u64, u64::from(self.overflow)] {
+            file.write_all(&word.to_le_bytes())?;
+        }
+        for row in &self.rows {
+            for word in row { file.write_all(&word.to_le_bytes())?; }
+        }
+        file.flush()
+    }
+}
+
 /// 世代交代で外した旧 Worker。検証が追いつくまで確定を待つ (P2-4)。
 struct RetiringWorker {
     worker: SharedDrainWorker,
     stopped: bool,
     process_id: u64,
+    raw_pid: u32,
     trace_thread_id: u64,
 }
 
@@ -415,6 +444,7 @@ fn retire_ring_worker(retiring: &mut Vec<RetiringWorker>, ring: &mut RingEndpoin
         worker: shared,
         stopped,
         process_id: ring.spec.process_id,
+        raw_pid: ring.spec.raw_pid,
         trace_thread_id: ring.trace_thread_id,
     });
     ring.stopped = false;
@@ -474,6 +504,7 @@ pub struct CaptureSession {
     /// 世代交代した Ring へ割り当てる次の合成 Trace スレッド ID。
     /// `add_ring` で全 spec の最大値 + 1 へ追随させる。
     next_trace_thread_id: u64,
+    owner_diagnostic: Option<OwnerDiagnostic>,
     /// 注入できなかった子プロセス (pid, 理由)。L05。TreeCapture が
     /// 注入の失敗時に知らせる。`stop` で Capture Coverage の劣化と
     /// 注記に写す。
@@ -481,6 +512,14 @@ pub struct CaptureSession {
 }
 
 impl CaptureSession {
+    #[cfg(any(windows, test))]
+    pub(crate) fn enable_owner_diagnostic(&mut self, dir: &Path) {
+        self.owner_diagnostic = Some(OwnerDiagnostic {
+            path: dir.join(format!("writers-{}.bin", self.config.session_id)),
+            rows: Vec::new(), overflow: false,
+        });
+    }
+
     /// Trace ファイルを作り、フック Schema を登録してセッションを用意する。
     pub fn create_file(
         path: impl AsRef<Path>,
@@ -539,6 +578,7 @@ impl CaptureSession {
             retired_events: 0,
             retiring: Vec::new(),
             next_trace_thread_id: 0,
+            owner_diagnostic: None,
             uninjectable_children: Vec::new(),
         })
     }
@@ -800,6 +840,7 @@ impl CaptureSession {
                     .without_completion_history();
                 // L11: セッション設定で Descriptor の global_order 検証を決める。
                 worker.set_global_order(self.config.order_global);
+                if self.owner_diagnostic.is_some() { worker.enable_owner_evidence(); }
                 // This pipeline transfers each validated payload with its event;
                 // there is no separate pending-blob lookup. Do not enable the
                 // opt-in diagnostic key history: it would retain one unused key
@@ -875,6 +916,10 @@ impl CaptureSession {
             let losses = {
                 let mut worker = lock_worker(&retired.worker);
                 self.retired_events += worker.total_events;
+                if let Some(diagnostic) = &mut self.owner_diagnostic {
+                    diagnostic.note(retired.process_id, retired.raw_pid, retired.trace_thread_id,
+                        if retired.stopped { OwnerEvidence::Conflicting } else { worker.owner_evidence() });
+                }
                 let _ = worker.finalize_thread();
                 // The session-wide missing-call count is reported once in
                 // stop(), not once per worker (a churning target retires
@@ -927,6 +972,10 @@ impl CaptureSession {
             ring.events += worker.total_events;
             ring.stopped |= ring.collector.as_ref().is_some_and(|c| c.is_stopped());
             rings_active += 1;
+            if let Some(diagnostic) = &mut self.owner_diagnostic {
+                diagnostic.note(ring.spec.process_id, ring.spec.raw_pid, ring.trace_thread_id,
+                    if ring.stopped { OwnerEvidence::Conflicting } else { worker.owner_evidence() });
+            }
             if ring.stopped || worker.is_stopped() {
                 rings_stopped += 1;
             }
@@ -1048,6 +1097,11 @@ impl CaptureSession {
         let mut file = recorder.finish(&report)?;
         file.flush()?;
         self.state = SessionState::Finished;
+        if let Some(diagnostic) = &self.owner_diagnostic {
+            if let Err(error) = diagnostic.write(self.config.session_id) {
+                eprintln!("shirusu writer diagnostics unavailable: {error}");
+            }
+        }
         Ok(SessionSummary {
             trace_path,
             target_exit_code: None,
@@ -1117,5 +1171,70 @@ mod shutdown_retry_tests {
             assert_eq!(result, outcome);
             assert_eq!(calls, 1);
         }
+    }
+}
+
+#[cfg(test)]
+mod owner_sidecar_tests {
+    use super::*;
+    use shirusu_agent::{Agent, RecordResult};
+    use shirusu_transport::{context::HostMonitor, expansion::{DeliveredMapping, ExpansionDelivery},
+        ring::WriterPolicy, slot::SlotPool};
+    use std::sync::Arc;
+
+    #[test]
+    fn session_maps_actual_reused_ring_generations_and_default_writes_no_sidecar() {
+        let dir = std::env::temp_dir().join(format!("shirusu-owner-sidecar-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let cfg = RingConfig::new(64, 4096);
+        for enabled in [false, true] {
+            let session_id = if enabled { 91 } else { 90 };
+            let path = dir.join(format!("trace-{session_id}"));
+            let region = SharedRegion::new(cfg, 0, 0).unwrap();
+            let base = region.shm().clone();
+            let agent = Agent::new(Arc::new(SlotPool::new(0)), cfg, Arc::new(HostMonitor::always_alive()))
+                .with_policy(WriterPolicy { max_wait: std::time::Duration::ZERO, ..Default::default() });
+            assert_eq!(agent.register_slot_mapping(ExpansionDelivery { len: cfg.required_len(),
+                mapping: DeliveredMapping::InProcess(base.clone()),
+                generation: shirusu_transport::EXPANDED_SLOT_GENERATION }), Some(0));
+            let mut session = CaptureSession::create_file(&path, CaptureSessionConfig {
+                session_id, ring_config: cfg, environment: CaptureEnvironment {
+                    session: shirusu_trace::proto::SessionMetadata { session_id, created_by: "test".into(),
+                        qpc_frequency: 10_000_000 }, ..Default::default() },
+                qpc_frequency: 10_000_000, durability: Durability::Buffered, order_global: false,
+                record_runtime_apis: false, diagnostic_query_interface: false, record_mode: RecordMode::Full,
+            }).unwrap();
+            if enabled { session.enable_owner_diagnostic(&dir); }
+            session.add_shared_ring(base, RingSpec { process_id: 1, raw_pid: 1234,
+                thread_id: 7, expected_generation: 0 }).unwrap();
+            session.start().unwrap();
+            for (index, tid) in [11, 222].into_iter().enumerate() {
+                assert_eq!(agent.thread_begin(tid).unwrap().generation, index as u64);
+                assert!(matches!(agent.record_enter(tid, 38, 1, 1, 0, b"a"), RecordResult::Written(_)));
+                assert!(matches!(agent.record_leave(tid, 38, 1, 1, 0, b"b"), RecordResult::Written(_)));
+                assert_eq!(session.poll_once().unwrap().events, 2);
+                assert!(agent.thread_exit(tid));
+                session.poll_once().unwrap();
+                assert_eq!(agent.poll_reclaims(), 1);
+            }
+            let summary = session.stop().unwrap();
+            assert_eq!(summary.total_events, 4);
+            assert_eq!(summary.integrity.event_integrity, IntegrityLevel::Complete);
+            let trace = shirusu_trace::read_trace(&std::fs::read(&path).unwrap()).unwrap();
+            let writers: std::collections::BTreeSet<_> = trace.batches.iter().map(|b| b.thread_id).collect();
+            assert_eq!(writers, [7, 8].into_iter().collect());
+            let sidecar = dir.join(format!("writers-{session_id}.bin"));
+            if enabled {
+                let bytes = std::fs::read(sidecar).unwrap();
+                let (chunks, remainder) = bytes.as_chunks::<8>();
+                assert!(remainder.is_empty());
+                let words: Vec<_> = chunks.iter().map(|x| u64::from_le_bytes(*x)).collect();
+                assert_eq!(&words[..5], &[0x3152_4e57_4f52_4853, 1, session_id, 2, 0]);
+                assert_eq!(&words[5..], &[1, 1234, 7, 0, 11, 1, 1, 1234, 8, 1, 222, 1]);
+            } else {
+                assert!(!sidecar.exists());
+            }
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

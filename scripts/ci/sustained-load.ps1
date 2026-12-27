@@ -70,7 +70,74 @@ foreach ($api in @("GetCurrentProcessId", "HeapAlloc", "HeapFree", "Sleep")) {
 $threadApiArgs = @()
 foreach ($id in $apiIds.Values) { $threadApiArgs += @("--thread-api-id", "$id") }
 
-function Get-ThreadAccounting($measurement, $inspect, $accounting, $apiIds) {
+function Read-ColdDiagnostics([string]$dir, $stats) {
+    $identities = @($stats | Select-Object session_id, process_id, raw_pid -Unique)
+    if ($identities.Count -ne 1) { throw "cold diagnostic needs one observed process identity" }
+    [uint64]$session = $identities[0].session_id
+    [uint64]$rawPid = $identities[0].raw_pid
+    $mapping = Join-Path $dir "writers-$session.bin"
+    $cold = Join-Path $dir "cold-$session-$rawPid.bin"
+    # Fixed little-endian u64 words; bound file size BEFORE reading.
+    $size = (Get-Item -LiteralPath $mapping).Length
+    if ($size -lt 40 -or $size -gt (40 + 4096 * 48)) { throw "invalid writer diagnostic size" }
+    $b = [IO.File]::ReadAllBytes($mapping)
+    if ($b.Length -ne $size -or -not [BitConverter]::IsLittleEndian) { throw "writer diagnostic changed or unsupported byte order" }
+    if ([BitConverter]::ToUInt64($b, 0) -ne 0x31524e574f524853 -or
+        [BitConverter]::ToUInt64($b, 8) -ne 1 -or [BitConverter]::ToUInt64($b, 16) -ne $session) {
+        throw "invalid writer diagnostic header"
+    }
+    [uint64]$count = [BitConverter]::ToUInt64($b, 24)
+    [uint64]$overflow = [BitConverter]::ToUInt64($b, 32)
+    if ($count -gt 4096 -or $overflow -gt 1 -or ($overflow -eq 1 -and $count -ne 4096) -or $size -ne (40 + 48 * $count)) { throw "invalid writer diagnostic count" }
+    $owners = @()
+    $seen = [System.Collections.Generic.HashSet[uint64]]::new()
+    for ($i = 0; $i -lt $count; $i++) {
+        $w = @(0..5 | ForEach-Object { [BitConverter]::ToUInt64($b, (40 + 48 * $i + 8 * $_)) })
+        if ($w[0] -ne [uint64]$identities[0].process_id -or $w[1] -ne $rawPid -or
+            $w[2] -eq 0 -or $w[5] -gt 2 -or -not $seen.Add($w[2])) { throw "invalid writer diagnostic row" }
+        if (($w[5] -eq 1 -and ($w[4] -eq 0 -or $w[4] -gt [uint32]::MaxValue)) -or
+            ($w[5] -ne 1 -and ($w[3] -ne 0 -or $w[4] -ne 0))) { throw "invalid writer owner status" }
+        $owners += [ordered]@{ trace_thread_id=$w[2]; generation=$w[3]; raw_tid=$w[4]; status=$w[5] }
+    }
+    $ownerComplete = ($overflow -eq 0)
+    $observedTids = [System.Collections.Generic.HashSet[uint64]]::new()
+    foreach ($tid in @($stats | Select-Object -ExpandProperty thread_id -Unique)) {
+        $match = @($owners | Where-Object { $_.trace_thread_id -eq $tid -and $_.status -eq 1 })
+        if ($match.Count -ne 1 -or -not $observedTids.Add([uint64]$match[0].raw_tid)) { $ownerComplete = $false }
+    }
+    $size = (Get-Item -LiteralPath $cold).Length
+    if ($size -ne (8 * (8 + 4096 * 7))) { throw "invalid cold diagnostic size" }
+    # Read the target's file-backed mapping through a mapped view as well;
+    # ordinary file I/O is not assumed coherent with a mapped writer.
+    $mapped = [IO.MemoryMappedFiles.MemoryMappedFile]::CreateFromFile(
+        $cold, [IO.FileMode]::Open, [NullString]::Value, 0, [IO.MemoryMappedFiles.MemoryMappedFileAccess]::Read)
+    try {
+        $view = $mapped.CreateViewAccessor(0, $size, [IO.MemoryMappedFiles.MemoryMappedFileAccess]::Read)
+        try {
+            $b = [byte[]]::new([int]$size)
+            if ($view.ReadArray(0, $b, 0, $b.Length) -ne $b.Length) { throw "cold diagnostic changed" }
+        } finally { $view.Dispose() }
+    } finally { $mapped.Dispose() }
+    $h = @(0..7 | ForEach-Object { [BitConverter]::ToUInt64($b, (8 * $_)) })
+    if ($h[0] -ne 0x31444c4f43524853 -or $h[1] -ne 1 -or $h[2] -ne $session -or
+        $h[3] -ne $rawPid -or $h[4] -ne 4096 -or $h[5] -gt 4096 -or $h[6] -gt 1 -or $h[7] -ne 0) { throw "invalid cold diagnostic header" }
+    $rows = @(); $partial = 0
+    $limit = [int]$h[5]
+    for ($i = 0; $i -lt $limit; $i++) {
+        $w = @(0..6 | ForEach-Object { [BitConverter]::ToUInt64($b, (64 + 56 * $i + 8 * $_)) })
+        if ($w[0] -eq 0) { $partial++; continue }
+        if ($w[0] -ne ($i + 1) -or $w[1] -eq 0 -or $w[1] -gt [uint32]::MaxValue -or
+             $w[3] -gt 10 -or $w[4] -gt 9 -or $w[5] -gt [uint32]::MaxValue -or
+            ($w[4] -eq 0 -and ($w[5] -ne 0 -or $w[6] -ne 0))) { throw "invalid cold diagnostic row" }
+        $rows += [ordered]@{ raw_tid=$w[1]; ordinal=$w[2]; reason=$w[3]; event=$w[4]; api_id=$w[5]; call_id=$w[6] }
+    }
+    return [ordered]@{ version=1; session_id=$session; raw_pid=$rawPid
+        owner_overflow=($overflow -ne 0); owner_complete=$ownerComplete; owners=$owners; reserved=$h[5]
+        attempt_records_complete=($h[6] -eq 0 -and $partial -eq 0)
+        overflow_or_contention=($h[6] -ne 0); partial=$partial; attempts=$rows }
+}
+
+function Get-ThreadAccounting($measurement, $inspect, $accounting, $apiIds, $cold) {
     if ($null -eq $measurement.thread_calls -or $null -eq $inspect.thread_api_stats) {
         throw "missing per-thread accounting inputs"
     }
@@ -97,10 +164,15 @@ function Get-ThreadAccounting($measurement, $inspect, $accounting, $apiIds) {
         if ($null -eq $apiIds[$api]) { throw "unknown counted API" }
         [uint32]$id = $apiIds[$api]
         $apiStats = @($stats | Where-Object { [uint32]$_.api_id -eq $id })
+        $observedIds = [System.Collections.Generic.HashSet[uint64]]::new()
         [uint64]$sumCalled = 0
         [uint64]$sumEnter = 0
         [uint64]$sumLeave = 0
         foreach ($stat in $apiStats) {
+            [uint64]$traceTid = $stat.thread_id
+            if ($traceTid -eq 0 -or -not $observedIds.Add($traceTid)) {
+                throw "invalid or duplicate captured Writer/API row"
+            }
             $sumEnter += [uint64]$stat.enter
             $sumLeave += [uint64]$stat.leave
         }
@@ -115,21 +187,23 @@ function Get-ThreadAccounting($measurement, $inspect, $accounting, $apiIds) {
             if ($null -eq $count) { throw "missing fixture call count for API ID $id" }
             [uint64]$called = $count.Value
             $sumCalled += $called
-            $observed = @($apiStats | Where-Object { [uint64]$_.thread_id -eq $tid })
-            if ($observed.Count -gt 1) { throw "duplicate captured thread/API row" }
-            [uint64]$enter = 0
-            [uint64]$leave = 0
-            $firstEnter = $null
-            $firstLeave = $null
-            if ($observed.Count -eq 1) {
-                $enter = [uint64]$observed[0].enter
-                $leave = [uint64]$observed[0].leave
-                $firstEnter = $observed[0].first_enter_sequence
-                $firstLeave = $observed[0].first_leave_sequence
+            # Only join through the generation-checked host owner sidecar.
+            # Unknown/conflicting/multiple generations are never guessed.
+            $owners = @($cold.owners | Where-Object { $_.raw_tid -eq $tid -and $_.status -eq 1 })
+            $traceTid = $null; $enter = $null; $leave = $null; $firstEnter = $null; $firstLeave = $null
+            if ($null -ne $cold -and $cold.owner_complete -and $owners.Count -eq 1) {
+                $traceTid = $owners[0].trace_thread_id
+                $observed = @($apiStats | Where-Object { $_.thread_id -eq $traceTid })
+                $enter = [uint64]0; $leave = [uint64]0
+                if ($observed.Count -eq 1) {
+                    $enter = [uint64]$observed[0].enter; $leave = [uint64]$observed[0].leave
+                    $firstEnter = $observed[0].first_enter_sequence; $firstLeave = $observed[0].first_leave_sequence
+                }
             }
             $rows += [ordered]@{
-                thread_id = $tid; api_id = $id; called = $called; enter = $enter; leave = $leave
-                difference = [long]$enter - [long]$called
+                fixture_raw_tid = $tid; api_id = $id; called = $called
+                trace_thread_id = $traceTid; enter = $enter; leave = $leave
+                difference = $(if ($null -ne $enter) { [long]$enter - [long]$called } else { $null })
                 first_enter_sequence = $firstEnter; first_leave_sequence = $firstLeave
             }
         }
@@ -193,6 +267,7 @@ try {
             New-Item -ItemType Directory $dir | Out-Null
             $trace = Join-Path $dir "capture.trace"
             Push-Location $dir
+            $coldDir = $null
             try {
                 $arguments = @("$($run.seconds)", $run.rate, "$($run.threads)")
                 $wall = [System.Diagnostics.Stopwatch]::StartNew()
@@ -200,7 +275,15 @@ try {
                     Invoke-NativeWithTimeout -FilePath $exe -ArgumentList $arguments -TimeoutSeconds 120
                 } else {
                     $captureArgs = @("capture", "--dll", $dll, "--mode", "full", "--output", $trace, "--", $exe) + $arguments
-                    $captured = Invoke-NativeCaptured -FilePath $cli -ArgumentList $captureArgs -TimeoutSeconds (6 * $run.seconds + 120) -DumpDirectory $diagnostics
+                    $coldDir = Join-Path $dir ("cold-" + [guid]::NewGuid().ToString("N"))
+                    New-Item -ItemType Directory $coldDir | Out-Null
+                    $previousColdDir = $env:SHIRUSU_COLD_DIAGNOSTIC_DIR
+                    try {
+                        $env:SHIRUSU_COLD_DIAGNOSTIC_DIR = $coldDir
+                        $captured = Invoke-NativeCaptured -FilePath $cli -ArgumentList $captureArgs -TimeoutSeconds (6 * $run.seconds + 120) -DumpDirectory $diagnostics
+                    } finally {
+                        $env:SHIRUSU_COLD_DIAGNOSTIC_DIR = $previousColdDir
+                    }
                     $captureOutput = $captured.Output -split "`r?`n"
                     $captureExit = $captured.ExitCode
                     $captureOutput | Out-Host
@@ -260,8 +343,15 @@ try {
                     }
                     $threadAccounting = @()
                     $threadAccountingError = $null
+                    $coldDiagnostic = $null
+                    $coldDiagnosticError = $null
                     try {
-                        $threadAccounting = @(Get-ThreadAccounting $m $inspect $accounting $apiIds)
+                        $coldDiagnostic = Read-ColdDiagnostics $coldDir $inspect.thread_api_stats
+                    } catch {
+                        $coldDiagnosticError = $_.Exception.Message
+                    }
+                    try {
+                        $threadAccounting = @(Get-ThreadAccounting $m $inspect $accounting $apiIds $coldDiagnostic)
                     } catch {
                         # Preserve the original assertions and their failure
                         # precedence even when the new diagnostic disagrees.
@@ -284,7 +374,11 @@ try {
                         run_assertions_passed = $false
                         accounting_observed = ($null -ne $m.calls)
                         api_accounting = $accounting
-                        thread_accounting_observed = ($null -eq $threadAccountingError)
+                        thread_accounting_observed = ($null -eq $threadAccountingError -and $threadAccounting.Count -gt 0 -and
+                            @($threadAccounting | Where-Object { $null -eq $_.trace_thread_id -or $null -eq $_.enter }).Count -eq 0)
+                        thread_accounting_totals_observed = ($null -eq $threadAccountingError)
+                        cold_diagnostic = $coldDiagnostic
+                        cold_diagnostic_error = $coldDiagnosticError
                         thread_accounting_error = $threadAccountingError
                         thread_accounting = $threadAccounting
                         fixture_thread_calls = @($m.thread_calls)
@@ -345,12 +439,19 @@ try {
                     throw "measurement.json has no per-API call counts"
                 }
                 if ($null -ne $threadAccountingError) { throw "per-thread diagnostic failed: $threadAccountingError" }
+                if ($null -ne $coldDiagnosticError) { throw "cold diagnostic failed: $coldDiagnosticError" }
                 $result.run_assertions_passed = $true
                 Write-Report $false
                 $perSecond = ($m.per_second | ForEach-Object { "{0:N0}" -f $_ }) -join " "
                 Write-Host ("Sustained {0} ({1}): app {2:N0} it/s, events={3:N0} expected~{4:N0} missing~{5:N0} loss records={6} integrity={7}, queue peak={8:N0}B full={9} drain wait={10:N1}ms, backlog after exit={11:N0}ms, host peak private={12:N0}B, ratio={13}" -f $name, $arch, $itersPerSecond, $events, $expected, $result.missing_events_estimate, $lossRecords, $integrity, $queuePeak, $queueFull, $drainWaitMs, $result.backlog_after_exit_ms, $hostPeakPrivate, $(if ($result.throughput_ratio) { "{0:N2}x" -f $result.throughput_ratio } else { "n/a" }))
                 Write-Host "  per-second iterations: $perSecond"
-            } finally { Pop-Location }
+            } finally {
+                if ($mode -eq "capture" -and $null -ne $coldDir -and (Test-Path -LiteralPath $coldDir)) {
+                    try { Remove-Item -LiteralPath $coldDir -Recurse -Force }
+                    catch { Write-Warning "cold diagnostic temporary cleanup failed" }
+                }
+                Pop-Location
+            }
         }
     }
     # V3: the Host's memory must not grow with the recording length.

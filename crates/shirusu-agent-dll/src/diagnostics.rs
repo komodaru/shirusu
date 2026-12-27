@@ -240,3 +240,65 @@ pub fn report_inline(outcome: &shirusu_hook::engine::InlineInstallOutcome) {
         text,
     );
 }
+
+// Separate opt-in file from native fault evidence. The mapping is prepared
+// before hooks, and kept alive for the lifetime of the target process.
+use shirusu_agent::{cold_sidecar, ColdAttempt};
+use std::sync::atomic::AtomicU64;
+static COLD_VIEW: AtomicPtr<[AtomicU64; cold_sidecar::WORDS]> = AtomicPtr::new(std::ptr::null_mut());
+
+pub(crate) fn prepare_cold(session: u64) -> Option<fn(ColdAttempt)> {
+    let dir = std::env::var_os("SHIRUSU_COLD_DIAGNOSTIC_DIR")?;
+    match cold_mapping(std::path::Path::new(&dir), session) {
+        Ok(()) => Some(write_cold),
+        Err(error) => {
+            eprintln!("shirusu cold diagnostics unavailable: {error}");
+            None
+        }
+    }
+}
+
+fn cold_mapping(dir: &std::path::Path, session: u64) -> std::io::Result<()> {
+    use std::os::windows::io::AsRawHandle;
+    if !COLD_VIEW.load(Ordering::Acquire).is_null() {
+        return Err(std::io::Error::other("cold diagnostic mapping already exists"));
+    }
+    let pid = std::process::id();
+    let bytes = (cold_sidecar::WORDS * 8) as u32;
+    std::fs::create_dir_all(dir)?;
+    let file = std::fs::OpenOptions::new().read(true).write(true).create_new(true)
+        .open(dir.join(format!("cold-{session}-{pid}.bin")))?;
+    file.set_len(u64::from(bytes))?;
+    // SAFETY: the open file has exactly bytes bytes; mapping is unnamed.
+    let mapping = unsafe { CreateFileMappingW(file.as_raw_handle(), std::ptr::null(),
+        PAGE_READWRITE, 0, bytes, std::ptr::null()) };
+    if mapping.is_null() { return Err(std::io::Error::last_os_error()); }
+    // SAFETY: mapping covers bytes, which is the sole length used below.
+    let view = unsafe { MapViewOfFile(mapping, FILE_MAP_WRITE, 0, 0, bytes as usize) };
+    // SAFETY: the handle is owned here, and the view has its own reference.
+    unsafe { CloseHandle(mapping) };
+    if view.Value.is_null() { return Err(std::io::Error::last_os_error()); }
+    let words: *mut [AtomicU64; cold_sidecar::WORDS] = view.Value.cast();
+    // SAFETY: fresh aligned mapped file of exactly the array size; atomic
+    // words are zeroable. No sink is published until initialization completes.
+    cold_sidecar::initialize(unsafe { &*words }, session, pid);
+    // A process is initialized once per lifetime for this optional sidecar.
+    // Fail closed rather than replace a still-published mapping.
+    if COLD_VIEW.compare_exchange(std::ptr::null_mut(), words, Ordering::Release,
+        Ordering::Relaxed).is_err() {
+        // Never leave a plausible initialized file when no sink uses it.
+        // SAFETY: this freshly created view was not published.
+        unsafe { (&*words)[0].store(0, Ordering::Release); UnmapViewOfFile(view) };
+        return Err(std::io::Error::other("cold diagnostic mapping already exists"));
+    }
+    Ok(())
+}
+
+fn write_cold(row: ColdAttempt) {
+    let words = COLD_VIEW.load(Ordering::Acquire);
+    if !words.is_null() {
+        // SAFETY: the only published view is process-lifetime and contains
+        // exactly the initialized atomic array; writes are bounded and atomic.
+        cold_sidecar::push(unsafe { &*words }, row);
+    }
+}

@@ -5,7 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// Numeric identity of a selected API on one trace thread. No event payload
 /// or call history is retained; reused thread IDs are aggregated as elsewhere
-/// in inspect (the fixture keeps its distinct worker IDs alive).
+/// in inspect. The thread_id is a trace Writer ID, not a raw OS TID;
+/// the current EventBatch format does not retain the latter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct ThreadApiKey {
     session_id: u64,

@@ -1301,6 +1301,9 @@ fn finalize_session(
 ) -> Result<(CaptureSession, Option<usize>, win::ProcessNotify), SessionError> {
     let session_cfg = injected.session_cfg;
     let mut session = CaptureSession::create_file(trace_path, session_cfg)?;
+    if let Some(dir) = std::env::var_os("SHIRUSU_COLD_DIAGNOSTIC_DIR") {
+        session.enable_owner_diagnostic(Path::new(&dir));
+    }
     for (mapping, notify, spec) in injected.rings {
         session.add_shared_mapping(mapping, spec, Some(notify))?;
     }

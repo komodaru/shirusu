@@ -15,6 +15,7 @@
 #![cfg_attr(kani, feature(drop_guard))]
 
 mod adoption;
+pub mod cold_sidecar;
 pub mod expansion;
 mod writer_cell;
 /// `adoption` が使う同期原語 (loom 検査では loom の型に差し替える)。
@@ -88,6 +89,35 @@ pub enum Registration {
 /// 何かが渡されたときだけ受け取りを試す。
 pub const MANAGED_FIRST_WAIT: std::time::Duration = std::time::Duration::from_millis(250);
 
+/// Opt-in, numeric cold-path diagnostic. Distinguishes a registration
+/// attempt from an actual omitted event; it is not Ring loss accounting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u64)]
+pub enum ColdReason {
+    Unknown = 0,
+    RetryNotDue = 1,
+    NoIdentity = 2,
+    NoRequest = 3,
+    NoProbeOpportunity = 4,
+    LoaderDenied = 5,
+    RequestGone = 6,
+    WaitDeadline = 7,
+    ManagerPassLimit = 8,
+    ManagerUnavailable = 9,
+    WaitBudgetUnavailable = 10,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ColdAttempt {
+    pub thread_id: u64,
+    pub ordinal: u64,
+    pub reason: ColdReason,
+    /// None is an attempted registration, not an omitted event.
+    pub event: Option<EventKind>,
+    pub api_id: u32,
+    pub call_id: u64,
+}
+
 /// Agent 全体。SlotPool と、Slot ごとの共有領域・書き手を管理する。
 pub struct Agent {
     /// TLS キャッシュの照合用 ID (Agent インスタンスごとに一意)。
@@ -150,6 +180,7 @@ pub struct Agent {
     manager: std::sync::OnceLock<std::thread::Thread>,
     /// 管理スレッドが回っている間 true。止めた後は誰も待たない。
     manager_running: AtomicBool,
+    cold_diagnostic: Option<fn(ColdAttempt)>,
     /// Test-only fixed termination point (debug builds): after this many
     /// owner fast-path entries on one thread, call the hook while holding
     /// the fast path, before writing. Used once per process.
@@ -294,6 +325,7 @@ struct NoSlotMemo {
     // Only a queued request that could not safely wait qualifies for an
     // early retry; an exhausted request table keeps the ordinary throttle.
     managed_wait: ManagedWait,
+    reason: ColdReason,
 }
 
 impl NoSlotMemo {
@@ -380,6 +412,29 @@ pub fn current_thread_capture_available() -> bool {
 }
 
 impl Agent {
+    /// Install before capture. Sink must be bounded, lock-free, allocation-
+    /// free, and must not call intercepted APIs. Never invoked on a successful
+    /// cached publication.
+    pub fn with_cold_diagnostic(mut self, sink: Option<fn(ColdAttempt)>) -> Self {
+        self.cold_diagnostic = sink;
+        self
+    }
+
+    fn cold_miss(&self, thread_id: u64, event: Option<EventKind>, api_id: u32, call_id: u64) {
+        if let Some(sink) = self.cold_diagnostic {
+            let memo = NO_SLOT.try_with(Cell::get).ok().flatten()
+                .filter(|p| p.matches(self.id, thread_id));
+            sink(ColdAttempt {
+                thread_id,
+                ordinal: memo.map_or(0, |p| p.misses),
+                reason: memo.map_or(ColdReason::Unknown, |p| p.reason),
+                event,
+                api_id,
+                call_id,
+            });
+        }
+    }
+
     pub fn new(pool: Arc<SlotPool>, config: RingConfig, host_monitor: Arc<HostMonitor>) -> Self {
         Self {
             id: NEXT_AGENT_ID.fetch_add(1, Ordering::Relaxed),
@@ -402,6 +457,7 @@ impl Agent {
             manager_passes: AtomicU64::new(0),
             manager: std::sync::OnceLock::new(),
             manager_running: AtomicBool::new(false),
+            cold_diagnostic: None,
             #[cfg(debug_assertions)]
             test_writer_stall: None,
             order_global: false,
@@ -628,6 +684,7 @@ impl Agent {
         let normally_due = prior.is_none_or(|p| {
             p.epoch != epoch || misses.is_multiple_of(NO_SLOT_RETRY_INTERVAL)
         });
+        let mut reason = if normally_due { ColdReason::NoIdentity } else { ColdReason::RetryNotDue };
         let pending_identity = |request| {
             #[cfg(test)]
             tests::count_managed_work(2);
@@ -652,6 +709,7 @@ impl Agent {
             match ThreadKey::current().and_then(|k| adoption::RequesterKey::from_bits(k.to_bits())) {
                 Some(key) => Some((tid, key)),
                 None => {
+                    reason = ColdReason::NoIdentity;
                     if matches!(wait, ManagedWait::Deferred(_)) {
                         wait = ManagedWait::Unspent;
                     }
@@ -669,9 +727,13 @@ impl Agent {
                     return Some(state);
                 }
             }
+            reason = ColdReason::NoRequest;
             let request = match deferred {
-                Some(request) => (key == request.key && pending_identity(request))
-                    .then_some(request),
+                Some(request) => {
+                    let live = key == request.key && pending_identity(request);
+                    if !live { reason = ColdReason::RequestGone; }
+                    live.then_some(request)
+                },
                 None => {
                     #[cfg(test)]
                     tests::count_managed_work(1);
@@ -686,13 +748,23 @@ impl Agent {
                     _ => None,
                 };
                 self.wake_manager();
-                let probe_due = budget.is_some_and(|w| w.due(misses))
-                    && self.manager_running.load(Ordering::Acquire)
-                    && pending_identity(request);
+                let budget_due = budget.is_some_and(|w| w.due(misses));
+                let manager_ready = budget_due && self.manager_running.load(Ordering::Acquire);
+                let probe_due = manager_ready && pending_identity(request);
+                reason = if budget.is_none() { ColdReason::WaitBudgetUnavailable }
+                    else if !budget_due { ColdReason::RetryNotDue }
+                    else if !manager_ready { ColdReason::ManagerUnavailable }
+                    else if !probe_due { ColdReason::RequestGone }
+                    else { ColdReason::NoProbeOpportunity };
                 // All wake/identity work precedes this one fail-closed probe.
                 // Never cache a permission to wait across Detour calls.
                 let safe = probe_due && loader_allows_wait();
                 let pending = budget.filter(|_| pending_identity(request));
+                if probe_due && !safe {
+                    reason = ColdReason::LoaderDenied;
+                } else if budget.is_some() && pending.is_none() {
+                    reason = ColdReason::RequestGone;
+                }
                 if safe && pending.is_some() {
                     wait = ManagedWait::Spent;
                     let deadline = std::time::Instant::now() + MANAGED_FIRST_WAIT;
@@ -711,11 +783,15 @@ impl Agent {
                             return Some(state);
                         }
                         if !pending_identity(request) {
+                            reason = ColdReason::RequestGone;
                             break; // Cleared, retired or replaced: do not wait on the new occupant.
                         }
-                        if std::time::Instant::now() >= deadline
+                        let deadline_reached = std::time::Instant::now() >= deadline;
+                        if deadline_reached
                             || self.manager_passes.load(Ordering::Acquire) >= seen_by
                         {
+                            reason = if deadline_reached { ColdReason::WaitDeadline }
+                                else { ColdReason::ManagerPassLimit };
                             // Timed out, or a whole pass saw the request and
                             // built nothing (no free Slot): one last look.
                             if let Some(state) = take() {
@@ -752,6 +828,7 @@ impl Agent {
                 epoch,
                 misses,
                 managed_wait: wait,
+                reason,
             }));
         });
         if misses == 1 || misses.is_multiple_of(NO_SLOT_PUBLISH_INTERVAL) {
@@ -898,6 +975,7 @@ impl Agent {
                         epoch,
                         misses: 1,
                         managed_wait: ManagedWait::Unspent,
+                        reason: ColdReason::Unknown,
                     }));
                 });
                 let adopt_key = ThreadKey::current()
@@ -1164,7 +1242,11 @@ impl Agent {
 
     /// スレッドが初めて記録するときに Slot と Ring を取得する。
     pub fn thread_begin(&self, thread_id: u64) -> Option<SlotHandle> {
-        self.state_for(thread_id).map(|s| s.handle)
+        let result = self.state_for(thread_id).map(|s| s.handle);
+        if result.is_none() {
+            self.cold_miss(thread_id, None, 0, 0);
+        }
+        result
     }
 
     /// テスト/Host 連携用: スレッドの共有領域。実体を共有するので、
@@ -1341,6 +1423,7 @@ impl Agent {
             return RecordResult::PassthroughHostStopped;
         }
         let Some(state) = self.state_for(thread_id) else {
+            self.cold_miss(thread_id, Some(input.kind), input.api_id, input.call_id);
             return RecordResult::NoSlot;
         };
         // SAFETY: this thread's counter, used on this thread only.
@@ -2297,6 +2380,84 @@ mod tests {
             }).is_none());
             NO_SLOT.with(|c| assert!(c.get().unwrap().managed_wait == ManagedWait::Unspent));
         }
+    }
+
+    #[test]
+    fn cold_diagnostic_distinguishes_registration_from_omitted_phases() {
+        thread_local! {
+            static RECEIPTS: RefCell<Vec<ColdAttempt>> = const { RefCell::new(Vec::new()) };
+        }
+        fn sink(attempt: ColdAttempt) {
+            RECEIPTS.with(|rows| rows.borrow_mut().push(attempt));
+        }
+        let a = agent(1).with_registration(Registration::Managed)
+            .with_cold_diagnostic(Some(sink));
+        let tid = u64::from(ThreadKey::current().unwrap().id());
+        assert!(a.thread_begin(tid).is_none());
+        assert_eq!(a.record_enter(tid, 38, 1, 1, 0, b"a"), RecordResult::NoSlot);
+        assert_eq!(a.record_leave(tid, 38, 1, 1, 0, b"b"), RecordResult::NoSlot);
+        assert_eq!(a.serve_managed(|_, _| {}), 1);
+        assert!(a.thread_begin(tid).is_some());
+        assert!(matches!(a.record_enter(tid, 38, 1, 2, 0, b"a"), RecordResult::Written(_)));
+        assert!(matches!(a.record_leave(tid, 38, 1, 2, 0, b"b"), RecordResult::Written(_)));
+        RECEIPTS.with(|rows| {
+            let rows = rows.borrow();
+            assert_eq!(rows.len(), 3);
+            assert_eq!((rows[0].event, rows[0].api_id, rows[0].call_id, rows[0].ordinal), (None, 0, 0, 1));
+            assert_eq!((rows[1].event, rows[1].api_id, rows[1].call_id, rows[1].ordinal), (Some(EventKind::CallEnter), 38, 1, 2));
+            assert_eq!((rows[2].event, rows[2].api_id, rows[2].call_id, rows[2].ordinal), (Some(EventKind::CallLeave), 38, 1, 3));
+            assert!(rows.iter().all(|row| row.thread_id == tid));
+            assert_eq!(rows.iter().map(|row| row.reason).collect::<Vec<_>>(),
+                [ColdReason::ManagerUnavailable, ColdReason::RetryNotDue, ColdReason::RetryNotDue]);
+        });
+    }
+
+    #[test]
+    fn held_loader_then_manager_publication_can_miss_first_complete_call() {
+        use shirusu_transport::ring::RingReader;
+
+        let a = agent(1).with_registration(Registration::Managed);
+        let tid = u64::from(ThreadKey::current().unwrap().id());
+        assert!(a.set_manager_thread(std::thread::current()));
+        // Simulate the exact three state-acquisition attempts of registration,
+        // Enter and Leave while the loader probe is denied (or unknown).
+        // This exercises the actual acquisition state machine; no real
+        // Windows loader lock or detour is invoked here.
+        let probes = Cell::new(0);
+        for expected_reason in [ColdReason::LoaderDenied, ColdReason::LoaderDenied, ColdReason::RetryNotDue] {
+            assert!(a.state_for_managed_when(tid, || {
+                probes.set(probes.get() + 1);
+                false
+            }).is_none());
+            NO_SLOT.with(|memo| assert_eq!(memo.get().unwrap().reason, expected_reason));
+        }
+        assert_eq!(probes.get(), 2);
+        assert_eq!(a.pool.missing_calls(), 3);
+        assert_eq!(a.adoption_requests(), 1);
+        // A manager pass then publishes a Ring before the next API.
+        assert_eq!(a.serve_managed(|_, _| {}), 1);
+        for (api, call) in [(72, 2), (73, 3), (38, 4)] {
+            assert!(matches!(
+                a.record_enter(tid, api, 1, call, 0, b"a"),
+                RecordResult::Written(WriteOutcome::Published { .. })
+            ));
+            assert!(matches!(
+                a.record_leave(tid, api, 1, call, 0, b"b"),
+                RecordResult::Written(WriteOutcome::Published { .. })
+            ));
+        }
+        // SAFETY: only the local fixture drains its Ring.
+        let mut reader = unsafe {
+            RingReader::new(a.thread_region(tid).unwrap(), RingConfig::new(16, 512))
+        }.unwrap();
+        let batch = reader.drain_all();
+        let observed: Vec<_> = batch.events.iter().map(|event| {
+            (event.descriptor.sequence, event.descriptor.api_id, event.descriptor.call_id)
+        }).collect();
+        assert_eq!(observed, [(1, 72, 2), (2, 72, 2), (3, 73, 3),
+                              (4, 73, 3), (5, 38, 4), (6, 38, 4)]);
+        assert_eq!(batch.sequence_gaps, 0);
+        assert_eq!(a.pool.missing_calls(), 3);
     }
 
     #[test]

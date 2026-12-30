@@ -9,5 +9,7 @@ error[E0308]: mismatched types
 note: method defined here
   --> src/shm.rs
    |
+   | impl ConsumerControl<'_> {
+   |     #[inline(always)]
    |     pub fn store(self, w: ConsumerWord, v: u64, order: Ordering) {
    |            ^^^^^

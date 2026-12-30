@@ -9,5 +9,7 @@ error[E0308]: mismatched types
 note: method defined here
  --> src/shm.rs
   |
+  | impl<'a> Control<'a> {
+...
   |     pub fn load(self, w: Word, order: Ordering) -> u64 {
   |            ^^^^

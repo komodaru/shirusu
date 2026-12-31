@@ -872,7 +872,7 @@ static void *named(void *reader, const char *name) {
     void *inner = NULL;
     widen(wide, name);
     for (i = 0; i < 4; i++) {
-        value[i] = 0xCCCCCCCCu;
+        value[i] = 0;
     }
     put("  ");
     put(name);

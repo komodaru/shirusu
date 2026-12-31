@@ -15,6 +15,7 @@
 #![cfg_attr(kani, feature(drop_guard))]
 
 mod adoption;
+pub mod cold_sidecar;
 pub mod expansion;
 mod writer_cell;
 /// `adoption` が使う同期原語 (loom 検査では loom の型に差し替える)。
@@ -88,6 +89,44 @@ pub enum Registration {
 /// 何かが渡されたときだけ受け取りを試す。
 pub const MANAGED_FIRST_WAIT: std::time::Duration = std::time::Duration::from_millis(250);
 
+/// Opt-in, numeric cold-path diagnostic. Distinguishes a registration
+/// attempt from an actual omitted event; it is not Ring loss accounting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u64)]
+pub enum ColdReason {
+    Unknown = 0,
+    RetryNotDue = 1,
+    NoIdentity = 2,
+    NoRequest = 3,
+    NoProbeOpportunity = 4,
+    LoaderDenied = 5,
+    RequestGone = 6,
+    WaitDeadline = 7,
+    ManagerPassLimit = 8,
+    ManagerUnavailable = 9,
+    WaitBudgetUnavailable = 10,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ColdAttempt {
+    pub thread_id: u64,
+    pub ordinal: u64,
+    pub reason: ColdReason,
+    /// None is an attempted registration, not an omitted event.
+    pub event: Option<EventKind>,
+    pub api_id: u32,
+    pub call_id: u64,
+}
+
+/// Immutable per-Agent destination. A late callback from an older attached
+/// session can only publish to its original view, even during a new attach.
+#[derive(Clone, Copy)]
+enum ColdSink {
+    Sidecar(&'static cold_sidecar::MappingWords),
+    #[cfg(test)]
+    Test(fn(ColdAttempt)),
+}
+
 /// Agent 全体。SlotPool と、Slot ごとの共有領域・書き手を管理する。
 pub struct Agent {
     /// TLS キャッシュの照合用 ID (Agent インスタンスごとに一意)。
@@ -150,6 +189,7 @@ pub struct Agent {
     manager: std::sync::OnceLock<std::thread::Thread>,
     /// 管理スレッドが回っている間 true。止めた後は誰も待たない。
     manager_running: AtomicBool,
+    cold_diagnostic: Option<ColdSink>,
     /// Test-only fixed termination point (debug builds): after this many
     /// owner fast-path entries on one thread, call the hook while holding
     /// the fast path, before writing. Used once per process.
@@ -294,6 +334,7 @@ struct NoSlotMemo {
     // Only a queued request that could not safely wait qualifies for an
     // early retry; an exhausted request table keeps the ordinary throttle.
     managed_wait: ManagedWait,
+    reason: ColdReason,
 }
 
 impl NoSlotMemo {
@@ -380,6 +421,40 @@ pub fn current_thread_capture_available() -> bool {
 }
 
 impl Agent {
+    /// Install before capture. The exact session's initialized diagnostic
+    /// view is immutable for this Agent and has process lifetime. No I/O,
+    /// allocation or lock is performed on a successful cached publication.
+    pub fn with_cold_diagnostic(mut self, words: Option<&'static cold_sidecar::MappingWords>) -> Self {
+        self.cold_diagnostic = words.map(ColdSink::Sidecar);
+        self
+    }
+
+    #[cfg(test)]
+    fn with_test_cold_diagnostic(mut self, sink: fn(ColdAttempt)) -> Self {
+        self.cold_diagnostic = Some(ColdSink::Test(sink));
+        self
+    }
+
+    fn cold_miss(&self, thread_id: u64, event: Option<EventKind>, api_id: u32, call_id: u64) {
+        if let Some(sink) = self.cold_diagnostic {
+            let memo = NO_SLOT.try_with(Cell::get).ok().flatten()
+                .filter(|p| p.matches(self.id, thread_id));
+            let attempt = ColdAttempt {
+                thread_id,
+                ordinal: memo.map_or(0, |p| p.misses),
+                reason: memo.map_or(ColdReason::Unknown, |p| p.reason),
+                event,
+                api_id,
+                call_id,
+            };
+            match sink {
+                ColdSink::Sidecar(words) => cold_sidecar::push(words, attempt),
+                #[cfg(test)]
+                ColdSink::Test(sink) => sink(attempt),
+            }
+        }
+    }
+
     pub fn new(pool: Arc<SlotPool>, config: RingConfig, host_monitor: Arc<HostMonitor>) -> Self {
         Self {
             id: NEXT_AGENT_ID.fetch_add(1, Ordering::Relaxed),
@@ -402,6 +477,7 @@ impl Agent {
             manager_passes: AtomicU64::new(0),
             manager: std::sync::OnceLock::new(),
             manager_running: AtomicBool::new(false),
+            cold_diagnostic: None,
             #[cfg(debug_assertions)]
             test_writer_stall: None,
             order_global: false,
@@ -563,7 +639,7 @@ impl Agent {
     /// スレッドの書き手状態を得る。高速経路は TLS キャッシュ (全体ロック
     /// なし)、低速経路は登録表の読みロック (取得の間だけ)、どちらにも
     /// 無ければ管理パスで Slot と Ring を作る。Slot が取れなければ None。
-    fn state_for(&self, thread_id: u64) -> Option<Arc<ThreadSlotState>> {
+    fn state_for(&self, thread_id: u64, registration_boundary: bool) -> Option<Arc<ThreadSlotState>> {
         let cached = TLS_STATE
             .try_with(|c| {
                 let c = c.borrow();
@@ -584,7 +660,7 @@ impl Agent {
         }
         let state = match self.registration {
             Registration::Inline => self.state_for_inline(thread_id)?,
-            Registration::Managed => self.state_for_managed(thread_id)?,
+            Registration::Managed => self.state_for_managed(thread_id, registration_boundary)?,
         };
         let _ = NO_SLOT.try_with(|c| {
             if c.get().is_some_and(|p| p.matches(self.id, thread_id)) {
@@ -608,13 +684,23 @@ impl Agent {
     /// 登録表も使わない (確保もしない)。最初に安全に待てる要求だけ
     /// [`MANAGED_FIRST_WAIT`] まで待つ。待つのは自分宛ての口の状態だけで、
     /// 何も握らないので、ここで強制終了されても他のスレッドは止まらない。
-    fn state_for_managed(&self, thread_id: u64) -> Option<Arc<ThreadSlotState>> {
-        self.state_for_managed_when(thread_id, Self::loader_allows_managed_wait)
+    fn state_for_managed(&self, thread_id: u64, registration_boundary: bool) -> Option<Arc<ThreadSlotState>> {
+        self.state_for_managed_at_boundary(thread_id, registration_boundary, Self::loader_allows_managed_wait)
     }
 
+    #[cfg(test)]
     fn state_for_managed_when(
         &self,
         thread_id: u64,
+        loader_allows_wait: impl FnMut() -> bool,
+    ) -> Option<Arc<ThreadSlotState>> {
+        self.state_for_managed_at_boundary(thread_id, false, loader_allows_wait)
+    }
+
+    fn state_for_managed_at_boundary(
+        &self,
+        thread_id: u64,
+        registration_boundary: bool,
         mut loader_allows_wait: impl FnMut() -> bool,
     ) -> Option<Arc<ThreadSlotState>> {
         let epoch = self.adoption_epoch.load(Ordering::Acquire);
@@ -628,16 +714,21 @@ impl Agent {
         let normally_due = prior.is_none_or(|p| {
             p.epoch != epoch || misses.is_multiple_of(NO_SLOT_RETRY_INTERVAL)
         });
+        let mut reason = if normally_due { ColdReason::NoIdentity } else { ColdReason::RetryNotDue };
         let pending_identity = |request| {
             #[cfg(test)]
             tests::count_managed_work(2);
             self.adoptions.pending_identity(request)
         };
-        // The normal retry path is unchanged. Only a still-live queued
-        // identity may bypass it for the first safe bounded wait.
+        // An outer registration may be the first Detour after Loader Lock
+        // release. Do not let a prior denied probe hide that boundary. Only
+        // the exact deferred request is eligible; Enter/Leave keep the
+        // scheduled retry, and an exhausted wait budget cannot be reissued.
+        let early_boundary = registration_boundary
+            && matches!(wait, ManagedWait::Deferred(w) if !w.due(misses));
         let deferred = match wait {
             ManagedWait::Deferred(w)
-                if !normally_due && w.due(misses) && self.manager_running.load(Ordering::Acquire) =>
+                if !normally_due && (w.due(misses) || early_boundary) && self.manager_running.load(Ordering::Acquire) =>
             {
                 Some(w.request)
             }
@@ -652,6 +743,7 @@ impl Agent {
             match ThreadKey::current().and_then(|k| adoption::RequesterKey::from_bits(k.to_bits())) {
                 Some(key) => Some((tid, key)),
                 None => {
+                    reason = ColdReason::NoIdentity;
                     if matches!(wait, ManagedWait::Deferred(_)) {
                         wait = ManagedWait::Unspent;
                     }
@@ -669,9 +761,13 @@ impl Agent {
                     return Some(state);
                 }
             }
+            reason = ColdReason::NoRequest;
             let request = match deferred {
-                Some(request) => (key == request.key && pending_identity(request))
-                    .then_some(request),
+                Some(request) => {
+                    let live = key == request.key && pending_identity(request);
+                    if !live { reason = ColdReason::RequestGone; }
+                    live.then_some(request)
+                },
                 None => {
                     #[cfg(test)]
                     tests::count_managed_work(1);
@@ -685,14 +781,29 @@ impl Agent {
                     ManagedWait::Unspent if prior.is_none() => Some(DeferredWait::new(request)),
                     _ => None,
                 };
-                self.wake_manager();
-                let probe_due = budget.is_some_and(|w| w.due(misses))
-                    && self.manager_running.load(Ordering::Acquire)
-                    && pending_identity(request);
+                // An early-only recheck is for an already queued, previously
+                // signaled request. Do not add a wake on every denied boundary;
+                // ordinary retries still signal, and the manager polls.
+                if normally_due || !early_boundary {
+                    self.wake_manager();
+                }
+                let budget_due = budget.is_some_and(|w| w.due(misses) || early_boundary);
+                let manager_ready = budget_due && self.manager_running.load(Ordering::Acquire);
+                let probe_due = manager_ready && pending_identity(request);
+                reason = if budget.is_none() { ColdReason::WaitBudgetUnavailable }
+                    else if !budget_due { ColdReason::RetryNotDue }
+                    else if !manager_ready { ColdReason::ManagerUnavailable }
+                    else if !probe_due { ColdReason::RequestGone }
+                    else { ColdReason::NoProbeOpportunity };
                 // All wake/identity work precedes this one fail-closed probe.
                 // Never cache a permission to wait across Detour calls.
                 let safe = probe_due && loader_allows_wait();
                 let pending = budget.filter(|_| pending_identity(request));
+                if probe_due && !safe {
+                    reason = ColdReason::LoaderDenied;
+                } else if budget.is_some() && pending.is_none() {
+                    reason = ColdReason::RequestGone;
+                }
                 if safe && pending.is_some() {
                     wait = ManagedWait::Spent;
                     let deadline = std::time::Instant::now() + MANAGED_FIRST_WAIT;
@@ -711,11 +822,15 @@ impl Agent {
                             return Some(state);
                         }
                         if !pending_identity(request) {
+                            reason = ColdReason::RequestGone;
                             break; // Cleared, retired or replaced: do not wait on the new occupant.
                         }
-                        if std::time::Instant::now() >= deadline
+                        let deadline_reached = std::time::Instant::now() >= deadline;
+                        if deadline_reached
                             || self.manager_passes.load(Ordering::Acquire) >= seen_by
                         {
+                            reason = if deadline_reached { ColdReason::WaitDeadline }
+                                else { ColdReason::ManagerPassLimit };
                             // Timed out, or a whole pass saw the request and
                             // built nothing (no free Slot): one last look.
                             if let Some(state) = take() {
@@ -731,7 +846,7 @@ impl Agent {
                         }
                     }
                 } else if let Some(budget) = pending {
-                    wait = ManagedWait::Deferred(if probe_due && !safe {
+                    wait = ManagedWait::Deferred(if probe_due && !safe && budget.due(misses) {
                         budget.denied(misses)
                     } else {
                         budget
@@ -752,6 +867,7 @@ impl Agent {
                 epoch,
                 misses,
                 managed_wait: wait,
+                reason,
             }));
         });
         if misses == 1 || misses.is_multiple_of(NO_SLOT_PUBLISH_INTERVAL) {
@@ -898,6 +1014,7 @@ impl Agent {
                         epoch,
                         misses: 1,
                         managed_wait: ManagedWait::Unspent,
+                        reason: ColdReason::Unknown,
                     }));
                 });
                 let adopt_key = ThreadKey::current()
@@ -1164,7 +1281,11 @@ impl Agent {
 
     /// スレッドが初めて記録するときに Slot と Ring を取得する。
     pub fn thread_begin(&self, thread_id: u64) -> Option<SlotHandle> {
-        self.state_for(thread_id).map(|s| s.handle)
+        let result = self.state_for(thread_id, true).map(|s| s.handle);
+        if result.is_none() {
+            self.cold_miss(thread_id, None, 0, 0);
+        }
+        result
     }
 
     /// テスト/Host 連携用: スレッドの共有領域。実体を共有するので、
@@ -1340,7 +1461,8 @@ impl Agent {
         if !self.host_monitor.recording_enabled() {
             return RecordResult::PassthroughHostStopped;
         }
-        let Some(state) = self.state_for(thread_id) else {
+        let Some(state) = self.state_for(thread_id, false) else {
+            self.cold_miss(thread_id, Some(input.kind), input.api_id, input.call_id);
             return RecordResult::NoSlot;
         };
         // SAFETY: this thread's counter, used on this thread only.
@@ -1837,7 +1959,7 @@ mod tests {
         let base = a.thread_region(tid).unwrap();
         // SAFETY: the only reader of this Ring (SPSC).
         let mut reader = unsafe { RingReader::new(base.clone(), cfg) }.unwrap();
-        let state = a.state_for(tid).unwrap();
+        let state = a.state_for(tid, false).unwrap();
         let payload = [7u8; 24];
         let report = |name: &str, mut samples: Vec<f64>| {
             samples.sort_by(f64::total_cmp);
@@ -2121,7 +2243,7 @@ mod tests {
         let tid = u64::from(ThreadKey::current().unwrap().id());
         let occupied = a.begin_thread_state(tid + 1).unwrap();
         assert_eq!(a.pool.free_count(), 0);
-        assert!(a.state_for_managed(tid).is_none());
+        assert!(a.state_for_managed(tid, false).is_none());
         assert!(a.set_manager_thread(std::thread::current()));
         // The next attempt actually enters the one bounded wait. Without
         // a manager pass this ends at the unchanged first-wait deadline.
@@ -2141,7 +2263,7 @@ mod tests {
         let tid = u64::from(tkey.id());
         let t = adoption::AdoptTid::new(tid).unwrap();
         let key = adoption::RequesterKey::from_bits(tkey.to_bits()).unwrap();
-        assert!(a.state_for_managed(tid).is_none());
+        assert!(a.state_for_managed(tid, false).is_none());
         let old = NO_SLOT.with(|c| {
             if let ManagedWait::Deferred(w) = c.get().unwrap().managed_wait {
                 w.request
@@ -2163,7 +2285,7 @@ mod tests {
         NO_SLOT.with(|c| assert!(c.get().unwrap().managed_wait == ManagedWait::Unspent));
         assert_eq!(a.serve_managed(|_, _| {}), 1);
         assert!(a.adoptions.take_identity(old).is_none());
-        assert_eq!(a.state_for_managed(tid).unwrap().handle.thread_id, tid);
+        assert_eq!(a.state_for_managed(tid, false).unwrap().handle.thread_id, tid);
     }
 
     #[test]
@@ -2173,7 +2295,7 @@ mod tests {
         let tid = u64::from(owner.id());
         let t = adoption::AdoptTid::new(tid).unwrap();
         let key = adoption::RequesterKey::from_bits(owner.to_bits()).unwrap();
-        assert!(a.state_for_managed(tid).is_none());
+        assert!(a.state_for_managed(tid, false).is_none());
         assert!(a.set_manager_thread(std::thread::current()));
         let checks = Cell::new(0);
         assert!(a.state_for_managed_when(tid, || {
@@ -2253,6 +2375,127 @@ mod tests {
         assert_eq!(take_managed_work(), [1, 0, 3, 1]);
     }
 
+    // Replay the exact number of pre-PID acquisition failures observed in
+    // both native worker receipts (36 misses, last scheduled denial #32).
+    // Register/Enter/Leave are three acquisition attempts per logical call.
+    fn native_startup_cooldown(a: &Agent, tid: u64, registration_retry: bool) -> [usize; 4] {
+        assert!(a.set_manager_thread(std::thread::current()));
+        take_managed_work();
+        for attempt in 0..36 {
+            assert!(a.state_for_managed_at_boundary(tid, registration_retry && attempt % 3 == 0, || false).is_none());
+        }
+        let memo = NO_SLOT.with(|c| c.get().unwrap());
+        assert_eq!(memo.misses, 36);
+        let ManagedWait::Deferred(wait) = memo.managed_wait else { panic!("expected deferred request") };
+        assert_eq!((wait.probe_at, wait.stride), (39, 8), "early denied probes never extend the schedule");
+        assert_eq!(a.pool.missing_calls(), 36);
+        take_managed_work()
+    }
+
+    fn native_startup_offer(a: &Agent, owner: ThreadKey, tid: u64) -> Arc<ThreadSlotState> {
+        let fill = a.adoptions.begin_fill(a.adoptions.waiting().next().unwrap()).unwrap();
+        let offered = a.state_for_slow(tid).unwrap();
+        assert!(offered.writer.assign_owner(owner));
+        assert!(fill.offer(Arc::clone(&offered)).is_ok());
+        offered
+    }
+
+    #[test]
+    fn first_post_loader_registration_collects_exact_offer_before_global_epoch() {
+        use shirusu_transport::ring::RingReader;
+        let owner = ThreadKey::current().unwrap();
+        let tid = u64::from(owner.id());
+        for boundary_retry in [false, true] {
+            let a = agent(1).with_registration(Registration::Managed);
+            let work = native_startup_cooldown(&a, tid, boundary_retry);
+            // Cached key lookups, ordinary table operations, exact-cell
+            // pending checks, exact-cell claims. Nine extra cold checks in
+            // this observed startup, zero extra table scans/claims.
+            assert_eq!(work, if boundary_retry { [16, 2, 47, 0] } else { [7, 2, 20, 0] });
+            let epoch = a.adoption_epoch.load(Ordering::Acquire);
+            let offered = native_startup_offer(&a, owner, tid);
+            assert_eq!(a.adoption_epoch.load(Ordering::Acquire), epoch);
+            if !boundary_retry {
+                // Old behavior at native ordinals 37/38/39: ready offer is
+                // hidden until epoch publication or the next scheduled probe.
+                for _ in 0..3 {
+                    assert!(a.state_for_managed_when(tid, || panic!("old cooldown")).is_none());
+                }
+                assert_eq!(a.pool.missing_calls(), 39);
+                // Manager finishes its pass.
+                a.adoption_epoch.fetch_add(1, Ordering::Release);
+            }
+            // Actual public registration entry path, outside Loader Lock:
+            // with boundary retry it must acquire before global epoch and
+            // before the first PID Enter; baseline only after global epoch.
+            assert_eq!(a.thread_begin(tid), Some(offered.handle));
+            let calls: &[(u32, u64)] = if boundary_retry {
+                &[(38, 1), (72, 2), (73, 3), (38, 4)]
+            } else {
+                &[(72, 2), (73, 3), (38, 4)]
+            };
+            for &(api, call) in calls {
+                assert!(matches!(a.record_enter(tid, api, 1, call, 0, b"a"), RecordResult::Written(_)));
+                assert!(matches!(a.record_leave(tid, api, 1, call, 0, b"b"), RecordResult::Written(_)));
+            }
+            // SAFETY: only the test drains this local Ring.
+            let mut reader = unsafe { RingReader::new(offered.region.clone(), RingConfig::new(16, 512)) }.unwrap();
+            let batch = reader.drain_all();
+            let observed: Vec<_> = batch.events.iter().map(|e| (e.descriptor.sequence, e.descriptor.api_id, e.descriptor.call_id)).collect();
+            let expected = if boundary_retry {
+                vec![(1, 38, 1), (2, 38, 1), (3, 72, 2), (4, 72, 2), (5, 73, 3), (6, 73, 3), (7, 38, 4), (8, 38, 4)]
+            } else {
+                vec![(1, 72, 2), (2, 72, 2), (3, 73, 3), (4, 73, 3), (5, 38, 4), (6, 38, 4)]
+            };
+            assert_eq!(observed, expected);
+            assert_eq!(batch.sequence_gaps, 0);
+            assert_eq!(a.pool.missing_calls(), if boundary_retry { 36 } else { 39 });
+            assert_eq!(a.adoption_epoch.load(Ordering::Acquire), epoch + u64::from(!boundary_retry));
+        }
+    }
+
+    #[test]
+    fn early_boundary_denied_keeps_offer_and_cooldown_without_waiting() {
+        let a = agent(1).with_registration(Registration::Managed);
+        let owner = ThreadKey::current().unwrap();
+        let tid = u64::from(owner.id());
+        native_startup_cooldown(&a, tid, true);
+        let offered = native_startup_offer(&a, owner, tid);
+        let probes = Cell::new(0);
+        assert!(a.state_for_managed_at_boundary(tid, true, || {
+            probes.set(probes.get() + 1); false
+        }).is_none());
+        assert_eq!(probes.get(), 1);
+        let memo = NO_SLOT.with(|c| c.get().unwrap());
+        let ManagedWait::Deferred(wait) = memo.managed_wait else { panic!("expected deferred request") };
+        assert_eq!((wait.probe_at, wait.stride), (39, 8));
+        assert!(a.adoptions.pending_identity(wait.request));
+        assert_eq!(take_managed_work()[3], 0, "denied loader never takes or waits");
+        for _ in 0..2 {
+            assert!(a.state_for_managed_when(tid, || panic!("phase cooldown")).is_none());
+        }
+        assert_eq!(a.pool.missing_calls(), 39);
+        assert_eq!(a.thread_begin(tid), Some(offered.handle));
+    }
+
+    #[test]
+    fn early_safe_boundary_without_offer_spends_only_original_bounded_wait() {
+        let a = agent(1).with_registration(Registration::Managed);
+        let tid = u64::from(ThreadKey::current().unwrap().id());
+        let occupied = a.begin_thread_state(tid + 1).unwrap();
+        native_startup_cooldown(&a, tid, true);
+        assert_eq!(a.pool.free_count(), 0);
+        let probes = Cell::new(0);
+        assert!(a.state_for_managed_at_boundary(tid, true, || {
+            probes.set(probes.get() + 1); true
+        }).is_none());
+        assert_eq!(probes.get(), 1);
+        NO_SLOT.with(|c| assert!(c.get().unwrap().managed_wait == ManagedWait::Spent));
+        assert!(a.state_for_managed_at_boundary(tid, true, || panic!("spent wait cannot be repeated")).is_none());
+        assert_eq!(a.adoption_requests(), 1);
+        assert_eq!(occupied.handle.thread_id, tid + 1);
+    }
+
     #[test]
     fn normal_publication_epoch_does_not_wait_for_probe_cooldown() {
         let a = agent(1).with_registration(Registration::Managed);
@@ -2296,6 +2539,168 @@ mod tests {
                 panic!("cannot wait or probe a deferred retry without a queued request")
             }).is_none());
             NO_SLOT.with(|c| assert!(c.get().unwrap().managed_wait == ManagedWait::Unspent));
+        }
+    }
+
+    #[test]
+    fn cold_diagnostic_distinguishes_registration_from_omitted_phases() {
+        thread_local! {
+            static RECEIPTS: RefCell<Vec<ColdAttempt>> = const { RefCell::new(Vec::new()) };
+        }
+        fn sink(attempt: ColdAttempt) {
+            RECEIPTS.with(|rows| rows.borrow_mut().push(attempt));
+        }
+        let a = agent(1).with_registration(Registration::Managed)
+            .with_test_cold_diagnostic(sink);
+        let tid = u64::from(ThreadKey::current().unwrap().id());
+        assert!(a.thread_begin(tid).is_none());
+        assert_eq!(a.record_enter(tid, 38, 1, 1, 0, b"a"), RecordResult::NoSlot);
+        assert_eq!(a.record_leave(tid, 38, 1, 1, 0, b"b"), RecordResult::NoSlot);
+        assert_eq!(a.serve_managed(|_, _| {}), 1);
+        assert!(a.thread_begin(tid).is_some());
+        assert!(matches!(a.record_enter(tid, 38, 1, 2, 0, b"a"), RecordResult::Written(_)));
+        assert!(matches!(a.record_leave(tid, 38, 1, 2, 0, b"b"), RecordResult::Written(_)));
+        RECEIPTS.with(|rows| {
+            let rows = rows.borrow();
+            assert_eq!(rows.len(), 3);
+            assert_eq!((rows[0].event, rows[0].api_id, rows[0].call_id, rows[0].ordinal), (None, 0, 0, 1));
+            assert_eq!((rows[1].event, rows[1].api_id, rows[1].call_id, rows[1].ordinal), (Some(EventKind::CallEnter), 38, 1, 2));
+            assert_eq!((rows[2].event, rows[2].api_id, rows[2].call_id, rows[2].ordinal), (Some(EventKind::CallLeave), 38, 1, 3));
+            assert!(rows.iter().all(|row| row.thread_id == tid));
+            assert_eq!(rows.iter().map(|row| row.reason).collect::<Vec<_>>(),
+                [ColdReason::ManagerUnavailable, ColdReason::RetryNotDue, ColdReason::RetryNotDue]);
+        });
+    }
+
+    #[test]
+    fn cold_attempts_remain_bound_to_original_session_after_reattach() {
+        fn view(session: u64) -> &'static cold_sidecar::MappingWords {
+            let words = Box::leak(Box::new(std::array::from_fn(|_| AtomicU64::new(0))));
+            cold_sidecar::initialize(words, session, 9);
+            words
+        }
+        let older = view(71);
+        let newer = view(72);
+        let tid = u64::from(ThreadKey::current().unwrap().id());
+        let first = agent(1).with_registration(Registration::Managed).with_cold_diagnostic(Some(older));
+        let second = agent(1).with_registration(Registration::Managed).with_cold_diagnostic(Some(newer));
+        assert!(first.thread_begin(tid).is_none());
+        assert!(second.thread_begin(tid).is_none());
+        // A late first-session callback after the second Agent has begun
+        // must never be attributed to the second session.
+        assert_eq!(first.record_enter(tid, 38, 1, 91, 0, b"a"), RecordResult::NoSlot);
+        assert_eq!(second.record_enter(tid, 72, 1, 92, 0, b"b"), RecordResult::NoSlot);
+        let at = cold_sidecar::HEADER_WORDS + cold_sidecar::ROW_WORDS;
+        for (rows, session, api, call) in [(older, 71, 38, 91), (newer, 72, 72, 92)] {
+            assert_eq!(rows[2].load(Ordering::Acquire), session);
+            assert_eq!(rows[5].load(Ordering::Acquire), 2);
+            assert_eq!(rows[at].load(Ordering::Acquire), 2);
+            assert_eq!(rows[at + 5].load(Ordering::Relaxed), api);
+            assert_eq!(rows[at + 6].load(Ordering::Relaxed), call);
+        }
+    }
+
+    #[test]
+    fn held_loader_then_manager_publication_can_miss_first_complete_call() {
+        use shirusu_transport::ring::RingReader;
+
+        let a = agent(1).with_registration(Registration::Managed);
+        let tid = u64::from(ThreadKey::current().unwrap().id());
+        assert!(a.set_manager_thread(std::thread::current()));
+        // Simulate the exact three state-acquisition attempts of registration,
+        // Enter and Leave while the loader probe is denied (or unknown).
+        // This exercises the actual acquisition state machine; no real
+        // Windows loader lock or detour is invoked here.
+        let probes = Cell::new(0);
+        for expected_reason in [ColdReason::LoaderDenied, ColdReason::LoaderDenied, ColdReason::RetryNotDue] {
+            assert!(a.state_for_managed_when(tid, || {
+                probes.set(probes.get() + 1);
+                false
+            }).is_none());
+            NO_SLOT.with(|memo| assert_eq!(memo.get().unwrap().reason, expected_reason));
+        }
+        assert_eq!(probes.get(), 2);
+        assert_eq!(a.pool.missing_calls(), 3);
+        assert_eq!(a.adoption_requests(), 1);
+        // A manager pass then publishes a Ring before the next API.
+        assert_eq!(a.serve_managed(|_, _| {}), 1);
+        for (api, call) in [(72, 2), (73, 3), (38, 4)] {
+            assert!(matches!(
+                a.record_enter(tid, api, 1, call, 0, b"a"),
+                RecordResult::Written(WriteOutcome::Published { .. })
+            ));
+            assert!(matches!(
+                a.record_leave(tid, api, 1, call, 0, b"b"),
+                RecordResult::Written(WriteOutcome::Published { .. })
+            ));
+        }
+        // SAFETY: only the local fixture drains its Ring.
+        let mut reader = unsafe {
+            RingReader::new(a.thread_region(tid).unwrap(), RingConfig::new(16, 512))
+        }.unwrap();
+        let batch = reader.drain_all();
+        let observed: Vec<_> = batch.events.iter().map(|event| {
+            (event.descriptor.sequence, event.descriptor.api_id, event.descriptor.call_id)
+        }).collect();
+        assert_eq!(observed, [(1, 72, 2), (2, 72, 2), (3, 73, 3),
+                              (4, 73, 3), (5, 38, 4), (6, 38, 4)]);
+        assert_eq!(batch.sequence_gaps, 0);
+        assert_eq!(a.pool.missing_calls(), 3);
+    }
+
+    #[test]
+    fn managed_registration_attempts_are_not_logical_call_counts() {
+        use shirusu_transport::ring::RingReader;
+
+        let cfg = RingConfig::new(16, 512);
+        let tid = u64::from(ThreadKey::current().unwrap().id());
+        for lose_first_call in [false, true] {
+            let a = agent(1).with_registration(Registration::Managed);
+            // HookRuntime::ensure_thread_managed does this before attempting
+            // either event. No manager is running yet.
+            assert!(a.thread_begin(tid).is_none());
+            assert_eq!(a.pool.missing_calls(), 1);
+            if lose_first_call {
+                assert_eq!(
+                    a.record_enter(tid, 38, 1, 1, 0, b"a"),
+                    RecordResult::NoSlot
+                );
+                assert_eq!(
+                    a.record_leave(tid, 38, 1, 1, 0, b"b"),
+                    RecordResult::NoSlot
+                );
+                assert_eq!(a.pool.missing_calls(), 3);
+            }
+            assert_eq!(a.serve_managed(|_, _| {}), 1);
+            let call = if lose_first_call { 2 } else { 1 };
+            assert!(matches!(
+                a.record_enter(tid, 38, 1, call, 0, b"c"),
+                RecordResult::Written(WriteOutcome::Published { .. })
+            ));
+            assert!(matches!(
+                a.record_leave(tid, 38, 1, call, 0, b"d"),
+                RecordResult::Written(WriteOutcome::Published { .. })
+            ));
+            // SAFETY: only this unit test drains the local Ring.
+            let mut reader = unsafe { RingReader::new(a.thread_region(tid).unwrap(), cfg) }
+                .unwrap();
+            let batch = reader.drain_all();
+            let phases: Vec<_> = batch
+                .events
+                .iter()
+                .map(|e| (e.descriptor.kind_enum(), e.descriptor.call_id))
+                .collect();
+            assert_eq!(
+                phases,
+                [
+                    (Some(EventKind::CallEnter), call),
+                    (Some(EventKind::CallLeave), call)
+                ]
+            );
+            assert_eq!(batch.sequence_gaps, 0);
+            assert_eq!(reader.loss_counters().dropped_events, 0);
+            assert!(batch.integrity_error.is_none());
+            assert_eq!(a.pool.missing_calls(), if lose_first_call { 3 } else { 1 });
         }
     }
 
@@ -2491,7 +2896,7 @@ mod tests {
                     a.record_enter(7, 10, 20, 1, 0, b"old"),
                     RecordResult::Written(_)
                 ));
-                let state = a.state_for(7).unwrap();
+                let state = a.state_for(7, false).unwrap();
                 std::mem::forget(state.writer.try_owner().unwrap()); // cut off mid-write
                 let handle = state.handle;
                 std::mem::forget(state);
@@ -2507,7 +2912,7 @@ mod tests {
                 a2.record_enter(7, 10, 20, 2, 0, b"new"),
                 RecordResult::Written(_)
             ));
-            let state = a2.state_for(7).unwrap();
+            let state = a2.state_for(7, false).unwrap();
             // Its own Ring, written on the owner fast path from the start.
             assert!(state.writer.try_owner().is_some());
             state.handle
@@ -2570,7 +2975,7 @@ mod tests {
                     a.record_enter(7, 10, 20, 1, 0, b"published"),
                     RecordResult::Written(_)
                 ));
-                let state = a.state_for(7).unwrap();
+                let state = a.state_for(7, false).unwrap();
                 let guard = state.writer.try_owner().expect("owner fast path");
                 // Half way through the next event: payload reserved, its
                 // descriptor never published.
@@ -2737,7 +3142,7 @@ mod tests {
                 for call in 1..=3 {
                     let _ = a.record_enter(tid, 1, 1, call, 0, b"x");
                 }
-                let state = a.state_for(tid).unwrap();
+                let state = a.state_for(tid, false).unwrap();
                 let _ = state.writer.exclusive(|writer| {
                     assert_eq!(writer.loader_lock_state(), loader_lock);
                     if loader_lock == LoaderLockState::Unknown {

@@ -27,7 +27,7 @@ cases = [
      'shirusu-test', 'rules', 'uncaptured_fields_control'),
     ('not_applicable_input', 'crates/shirusu-trace/src/schema.rs',
      [('CaptureTiming::Unspecified | CaptureTiming::Before => false,', 'CaptureTiming::Unspecified | CaptureTiming::Before => true,')],
-     'shirusu-test', 'rules', 'uncaptured_fields_control'),
+     'shirusu-trace', 'result_values', 'not_applicable_requires_a_post_call_output'),
     ('stale_without_return', 'crates/shirusu-trace/src/schema.rs',
      [('LastErrorRule::OnReturn(test) => facts.ret.is_some_and(|r| !test.holds(r)),', 'LastErrorRule::OnReturn(_) => true,')],
      'shirusu-hook', 'io_outcome', 'close_handle_stale_and_not_applicable'),

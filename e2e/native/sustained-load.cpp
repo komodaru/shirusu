@@ -56,6 +56,29 @@ struct Shared {
     volatile long failure;
 };
 
+struct WorkerMeasurement {
+    Shared* shared;
+    DWORD thread_id;
+    unsigned long long iterations;
+    unsigned long long calls_pid;
+    unsigned long long calls_alloc;
+    unsigned long long calls_free;
+    unsigned long long calls_sleep;
+};
+
+// Same TEB ClientId.UniqueThread offsets as shirusu-hook/src/thread_id.rs.
+// Read only after the loop; calling GetCurrentThreadId would add a hooked
+// API (and a pre-loop call could accidentally warm the registration path).
+static DWORD current_thread_id() {
+#if defined(_M_X64)
+    return __readgsdword(0x48);
+#elif defined(_M_IX86)
+    return __readfsdword(0x24);
+#else
+#error sustained-load is only built for x86/x64
+#endif
+}
+
 // x86 has no _InterlockedExchangeAdd64 intrinsic (and no CRT here), but it
 // has _InterlockedCompareExchange64 (cmpxchg8b).
 static void add64(volatile long long* target, long long value) {
@@ -67,7 +90,8 @@ static void add64(volatile long long* target, long long value) {
     }
 }
 
-static DWORD run_loop(Shared* s) {
+static DWORD run_loop(WorkerMeasurement* measurement) {
+    Shared* s = measurement->shared;
     unsigned long long total = 0, sleeps = 0;
     unsigned long long n_pid = 0, n_alloc = 0, n_free = 0;
     unsigned checksum = 0;
@@ -115,10 +139,18 @@ static DWORD run_loop(Shared* s) {
     add64(&s->calls_free, (long long)n_free);
     add64(&s->calls_sleep, (long long)sleeps);
     _InterlockedXor(&s->checksum, (long)checksum);
+    // Independent per-thread counters already accumulated by the loop.
+    // Publish once on return, not on its measured hot path.
+    measurement->thread_id = current_thread_id();
+    measurement->iterations = total;
+    measurement->calls_pid = n_pid;
+    measurement->calls_alloc = n_alloc;
+    measurement->calls_free = n_free;
+    measurement->calls_sleep = sleeps;
     return 0;
 }
 
-static DWORD WINAPI thread_main(void* arg) { return run_loop((Shared*)arg); }
+static DWORD WINAPI thread_main(void* arg) { return run_loop((WorkerMeasurement*)arg); }
 
 static Shared g_shared;
 
@@ -151,22 +183,25 @@ int main(int argc, char** argv) {
     s->tsc_rate = tsc_rate;
     s->heap = GetProcessHeap();
     HANDLE workers[kMaxThreads] = {};
+    WorkerMeasurement measurements[kMaxThreads] = {};
+    for (unsigned t = 0; t < threads; ++t) measurements[t].shared = s;
     if (!QueryPerformanceCounter(&start)) return 3;
     s->tsc_start = __rdtsc();
     s->tsc_end = s->tsc_start + (unsigned long long)seconds * tsc_rate;
     // Extra threads start before the main thread's loop; their creation
     // calls are outside the expected count, like startup.
     for (unsigned t = 1; t < threads; ++t) {
-        workers[t] = CreateThread(nullptr, 0, thread_main, s, 0, nullptr);
+        workers[t] = CreateThread(nullptr, 0, thread_main, &measurements[t], 0, nullptr);
         if (!workers[t]) return 10;
     }
-    run_loop(s);
+    run_loop(&measurements[0]);
     for (unsigned t = 1; t < threads; ++t) {
         if (WaitForSingleObject(workers[t], INFINITE) != WAIT_OBJECT_0) return 11;
         CloseHandle(workers[t]);
     }
     if (s->failure) return (int)s->failure;
     if (!QueryPerformanceCounter(&now)) return 4;
+    ++measurements[0].calls_sleep;  // calibration Sleep belongs to the main thread
     FILE* output = nullptr;
     if (fopen_s(&output, "measurement.json", "w") != 0) return 8;
     fprintf(output, "{\"seconds\":%u,\"rate\":%llu,\"threads\":%u,\"iterations\":%lld,"
@@ -178,6 +213,16 @@ int main(int argc, char** argv) {
             s->calls_sleep);
     for (unsigned i = 0; i < seconds; ++i) {
         fprintf(output, i ? ",%lld" : "%lld", s->per_second[i]);
+    }
+    fprintf(output, "],\"thread_calls\":[");
+    for (unsigned t = 0; t < threads; ++t) {
+        const WorkerMeasurement& m = measurements[t];
+        fprintf(output,
+                "%s{\"thread_id\":%lu,\"iterations\":%llu,"
+                "\"calls\":{\"GetCurrentProcessId\":%llu,\"HeapAlloc\":%llu,"
+                "\"HeapFree\":%llu,\"Sleep\":%llu}}",
+                t ? "," : "", (unsigned long)m.thread_id, m.iterations,
+                m.calls_pid, m.calls_alloc, m.calls_free, m.calls_sleep);
     }
     fprintf(output, "]}\n");
     if (fclose(output) != 0) return 9;

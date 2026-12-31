@@ -36,6 +36,7 @@ param(
 )
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "native-step.ps1")
+. (Join-Path $PSScriptRoot "native-cold-diagnostics.ps1")
 $repo = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 Set-Location $repo
 $arch = if ($Target -eq "i686-pc-windows-msvc") { "x86" } else { "x64" }
@@ -55,6 +56,95 @@ $compile = "`"$dev`" -arch=$arch && cl /nologo /W4 /WX /O2 /Fe:`"$exe`" /Fo:`"$w
 $buildScript = Join-Path $work "build.cmd"
 @("@echo off", "call $compile") | Set-Content -Encoding ascii $buildScript
 Invoke-Native { cmd /d /c $buildScript } "sustained load fixture ($arch)"
+
+# Resolve numeric IDs from the actual capture binary's catalog, not from a
+# hard-coded metadata order. This runs outside every measured capture.
+$catalogResult = Invoke-NativeCaptured -FilePath $cli -ArgumentList @("capabilities", "--json") -TimeoutSeconds 60
+if ($catalogResult.ExitCode -ne 0) { throw "could not read API catalog" }
+$catalog = $catalogResult.Output | ConvertFrom-Json
+$apiIds = [ordered]@{}
+foreach ($api in @("GetCurrentProcessId", "HeapAlloc", "HeapFree", "Sleep")) {
+    $matchesApi = @($catalog.apis | Where-Object { $_.module -ieq "kernel32.dll" -and $_.function -ceq $api })
+    if ($matchesApi.Count -ne 1) { throw "expected one catalog entry for $api" }
+    $apiIds[$api] = [uint32]$matchesApi[0].id
+}
+$threadApiArgs = @()
+foreach ($id in $apiIds.Values) { $threadApiArgs += @("--thread-api-id", "$id") }
+
+function Get-ThreadAccounting($measurement, $inspect, $accounting, $apiIds, $cold) {
+    if ($null -eq $measurement.thread_calls -or $null -eq $inspect.thread_api_stats) {
+        throw "missing per-thread accounting inputs"
+    }
+    $workers = @($measurement.thread_calls)
+    $stats = @($inspect.thread_api_stats)
+    if ($workers.Count -ne $measurement.threads) { throw "wrong fixture thread count" }
+    if ($accounting.Count -ne $apiIds.Count) { throw "wrong counted API set" }
+    $seen = [System.Collections.Generic.HashSet[uint64]]::new()
+    [uint64]$iterations = 0
+    foreach ($worker in $workers) {
+        [uint64]$tid = $worker.thread_id
+        if ($tid -eq 0 -or -not $seen.Add($tid)) { throw "invalid or duplicate fixture thread ID" }
+        $iterations += [uint64]$worker.iterations
+    }
+    if ($iterations -ne [uint64]$measurement.iterations) { throw "per-thread iteration totals disagree" }
+    # This fixture captures exactly one process; never match only a TID
+    # across different sessions/processes.
+    if (@($stats | Select-Object session_id, process_id, raw_pid -Unique).Count -gt 1) {
+        throw "ambiguous process identity in per-thread capture"
+    }
+    $rows = @()
+    foreach ($row in $accounting) {
+        $api = $row.api
+        if ($null -eq $apiIds[$api]) { throw "unknown counted API" }
+        [uint32]$id = $apiIds[$api]
+        $apiStats = @($stats | Where-Object { [uint32]$_.api_id -eq $id })
+        $observedIds = [System.Collections.Generic.HashSet[uint64]]::new()
+        [uint64]$sumCalled = 0
+        [uint64]$sumEnter = 0
+        [uint64]$sumLeave = 0
+        foreach ($stat in $apiStats) {
+            [uint64]$traceTid = $stat.thread_id
+            if ($traceTid -eq 0 -or -not $observedIds.Add($traceTid)) {
+                throw "invalid or duplicate captured Writer/API row"
+            }
+            $sumEnter += [uint64]$stat.enter
+            $sumLeave += [uint64]$stat.leave
+        }
+        # Numeric and existing global-name tally come from the same streamed
+        # events; equality catches an accidental filter/catalog mismatch.
+        if ($sumEnter -ne [uint64]$row.enter -or $sumLeave -ne [uint64]$row.leave) {
+            throw "per-thread captured totals disagree for API ID $id"
+        }
+        foreach ($worker in $workers) {
+            [uint64]$tid = $worker.thread_id
+            $count = $worker.calls.PSObject.Properties[$api]
+            if ($null -eq $count) { throw "missing fixture call count for API ID $id" }
+            [uint64]$called = $count.Value
+            $sumCalled += $called
+            # Only join through the generation-checked host owner sidecar.
+            # Unknown/conflicting/multiple generations are never guessed.
+            $owners = @($cold.owners | Where-Object { $_.raw_tid -eq $tid -and $_.status -eq 1 })
+            $traceTid = $null; $enter = $null; $leave = $null; $firstEnter = $null; $firstLeave = $null
+            if ($null -ne $cold -and $cold.owner_complete -and $owners.Count -eq 1) {
+                $traceTid = $owners[0].trace_thread_id
+                $observed = @($apiStats | Where-Object { $_.thread_id -eq $traceTid })
+                $enter = [uint64]0; $leave = [uint64]0
+                if ($observed.Count -eq 1) {
+                    $enter = [uint64]$observed[0].enter; $leave = [uint64]$observed[0].leave
+                    $firstEnter = $observed[0].first_enter_sequence; $firstLeave = $observed[0].first_leave_sequence
+                }
+            }
+            $rows += [ordered]@{
+                fixture_raw_tid = $tid; api_id = $id; called = $called
+                trace_thread_id = $traceTid; enter = $enter; leave = $leave
+                difference = $(if ($null -ne $enter) { [long]$enter - [long]$called } else { $null })
+                first_enter_sequence = $firstEnter; first_leave_sequence = $firstLeave
+            }
+        }
+        if ($sumCalled -ne [uint64]$row.called) { throw "per-thread fixture totals disagree for API ID $id" }
+    }
+    return $rows
+}
 
 function Get-ConfigValue([string]$config, [string]$key) {
     if ($config -match "(?:^|; )$key=(\d+)") { return [double]$Matches[1] }
@@ -111,6 +201,7 @@ try {
             New-Item -ItemType Directory $dir | Out-Null
             $trace = Join-Path $dir "capture.trace"
             Push-Location $dir
+            $coldDir = $null
             try {
                 $arguments = @("$($run.seconds)", $run.rate, "$($run.threads)")
                 $wall = [System.Diagnostics.Stopwatch]::StartNew()
@@ -118,7 +209,15 @@ try {
                     Invoke-NativeWithTimeout -FilePath $exe -ArgumentList $arguments -TimeoutSeconds 120
                 } else {
                     $captureArgs = @("capture", "--dll", $dll, "--mode", "full", "--output", $trace, "--", $exe) + $arguments
-                    $captured = Invoke-NativeCaptured -FilePath $cli -ArgumentList $captureArgs -TimeoutSeconds (6 * $run.seconds + 120) -DumpDirectory $diagnostics
+                    $coldDir = Join-Path $dir ("cold-" + [guid]::NewGuid().ToString("N"))
+                    New-Item -ItemType Directory $coldDir | Out-Null
+                    $previousColdDir = $env:SHIRUSU_COLD_DIAGNOSTIC_DIR
+                    try {
+                        $env:SHIRUSU_COLD_DIAGNOSTIC_DIR = $coldDir
+                        $captured = Invoke-NativeCaptured -FilePath $cli -ArgumentList $captureArgs -TimeoutSeconds (6 * $run.seconds + 120) -DumpDirectory $diagnostics
+                    } finally {
+                        $env:SHIRUSU_COLD_DIAGNOSTIC_DIR = $previousColdDir
+                    }
                     $captureOutput = $captured.Output -split "`r?`n"
                     $captureExit = $captured.ExitCode
                     $captureOutput | Out-Host
@@ -147,39 +246,124 @@ try {
                 $traceBytes = (Get-Item $trace).Length
                 # V2: read the Trace back with the product's own Reader before
                 # deleting it (unpaced traces reach gigabytes).
-                $inspected = Invoke-NativeCaptured -FilePath $cli -ArgumentList @("inspect", "--json", $trace) -TimeoutSeconds ([Math]::Max(900, 3 * $run.seconds)) -DumpDirectory $diagnostics
+                $inspected = Invoke-NativeCaptured -FilePath $cli -ArgumentList (@("inspect", "--json") + $threadApiArgs + @($trace)) -TimeoutSeconds ([Math]::Max(900, 3 * $run.seconds)) -DumpDirectory $diagnostics
                 # inspect exits 1 for a readable trace that lost events.
                 if ($inspected.ExitCode -notin @(0, 1)) { throw "inspect could not read the sustained trace ($($inspected.ExitCode))" }
                 $inspect = $inspected.Output | ConvertFrom-Json
                 if ($inspected.ExitCode -eq 1 -and $inspect.integrity.status -ne "incomplete") { throw "inspect failed on a complete sustained trace (1)" }
-                Remove-Item $trace
+                # Preserve a bounded observation before assertions can throw.
+                # Even if building/writing the diagnostic fails, discard the
+                # potentially multi-GB raw trace as before.
+                try {
+                    # Two events per call, three calls per iteration, plus each
+                    # pacing Sleep; startup and shutdown add a few hundred more.
+                    $sleeps = if ($null -ne $m.sleeps) { [double]$m.sleeps } else { 0.0 }
+                    $expected = 6.0 * $m.iterations + 2.0 * $sleeps
+                    # Independent accounting: workload's own per-API counts
+                    # against the Trace's per-API enter counts.
+                    $accounting = @()
+                    if ($null -ne $m.calls) {
+                        foreach ($prop in $m.calls.PSObject.Properties) {
+                            $api = $prop.Name; $called = [double]$prop.Value
+                            $stat = @($inspect.api_stats | Where-Object { $_.api -match "(^|[!.:])$api$" })
+                            $entered = [double](($stat | Measure-Object -Property enter -Sum).Sum)
+                            $left = [double](($stat | Measure-Object -Property leave -Sum).Sum)
+                            $class = if ($stat.Count -eq 0 -or $entered -eq 0) { "not_hooked" }
+                                elseif ($entered -lt $called) { "lost" }
+                                elseif ($entered -gt $called) { "extra" }
+                                else { "exact" }
+                            $accounting += [ordered]@{ api = $api; called = $called; enter = $entered; leave = $left; class = $class; difference = $entered - $called }
+                        }
+                    }
+                    $threadAccounting = @()
+                    $threadAccountingError = $null
+                    $coldDiagnostic = $null
+                    $coldDiagnosticError = $null
+                    try {
+                        $coldDiagnostic = Read-ColdDiagnostics $coldDir $inspect.thread_api_stats
+                    } catch {
+                        $coldDiagnosticError = $_.Exception.Message
+                    }
+                    try {
+                        $threadAccounting = @(Get-ThreadAccounting $m $inspect $accounting $apiIds $coldDiagnostic)
+                    } catch {
+                        # Preserve the original assertions and their failure
+                        # precedence even when the new diagnostic disagrees.
+                        $threadAccountingError = $_.Exception.Message
+                    }
+                    $result = [ordered]@{
+                        run = $name; seconds = $run.seconds; rate = $run.rate
+                        threads = $run.threads
+                        app_seconds = $appSeconds; iterations = $m.iterations; pacing_sleeps = $sleeps
+                        app_iterations_per_second = $itersPerSecond
+                        app_iterations_per_second_by_second = $m.per_second
+                        baseline_iterations_per_second = $baselineRate
+                        throughput_ratio = $(if ($baselineRate) { $baselineRate / $itersPerSecond } else { $null })
+                        trace_events = $events
+                        application_events_expected = $expected
+                        missing_events_estimate = [Math]::Max(0, $expected - $events)
+                        loss_records = $lossRecords; trace_bytes = $traceBytes
+                        # This is an observation, not a completeness verdict. The
+                        # exact assertions below must still run before this is true.
+                        run_assertions_passed = $false
+                        accounting_observed = ($null -ne $m.calls)
+                        api_accounting = $accounting
+                        thread_accounting_observed = ($null -eq $threadAccountingError -and $threadAccounting.Count -gt 0 -and
+                            @($threadAccounting | Where-Object { $null -eq $_.trace_thread_id -or $null -eq $_.enter }).Count -eq 0)
+                        thread_accounting_totals_observed = ($null -eq $threadAccountingError)
+                        cold_diagnostic = $coldDiagnostic
+                        cold_diagnostic_error = $coldDiagnosticError
+                        thread_accounting_error = $threadAccountingError
+                        thread_accounting = $threadAccounting
+                        fixture_thread_calls = @($m.thread_calls)
+                        observed_thread_api_stats = @($inspect.thread_api_stats)
+                        fixture_threads = $m.threads
+                        inspected_threads = $inspect.threads
+                        inspected_events = $inspect.events
+                        inspected_exit = $inspected.ExitCode
+                        inspected_status = $inspect.integrity.status
+                        finalized_cleanly = $inspect.integrity.finalized_cleanly
+                        recovery_issue_count = $inspect.integrity.recovery_issues.Count
+                        capture_coverage = $inspect.integrity.capture_coverage
+                        slot_coverage_missing_calls = (Get-SummaryNumber $text 'slot/coverage missing calls: (\d+)')
+                        hooked_apis = (Get-SummaryNumber $text 'hook coverage: (\d+) hooked,')
+                        missing_hook_apis = (Get-SummaryNumber $text 'hook coverage: \d+ hooked, (\d+) missing')
+                        inspected_total_loss_count = $inspect.integrity.total_loss_count
+                        inspected_loss_records = @($inspect.integrity.loss_records)
+                        event_integrity = $integrity
+                        host_events_per_second = $(if ($appSeconds -gt 0) { $events / $appSeconds } else { $null })
+                        host_queue_peak_bytes = $queuePeak
+                        host_queue_full = $queueFull
+                        host_drain_wait_ms = $drainWaitMs
+                        host_conversion_wall_ms = $conversionMs
+                        # V7: Host time after it saw the target exit. The old wall
+                        # time estimate included launch, injection and signature
+                        # checks, and is kept only for comparison.
+                        backlog_after_exit_ms = $afterExitMs
+                        wall_minus_app_ms = $wall.Elapsed.TotalMilliseconds - 1000.0 * $appSeconds
+                        host_peak_working_set_bytes = $hostPeakWs
+                        host_peak_private_bytes = $hostPeakPrivate
+                        target_peak_working_set_bytes = $targetPeakWs
+                        target_peak_private_bytes = $targetPeakPrivate
+                    }
+                    $results += $result
+                    Write-Report $false
+                } finally {
+                    Remove-Item $trace
+                }
                 if ($inspect.events -ne $events) { throw "trace holds $($inspect.events) events, the capture reported $events" }
                 if (-not $inspect.integrity.finalized_cleanly) { throw "sustained trace did not finalize cleanly" }
                 if ($inspect.integrity.recovery_issues.Count -gt 0) { throw "sustained trace has recovery issues: $($inspect.integrity.recovery_issues -join '; ')" }
                 if ($lossRecords -gt 0 -and $integrity -eq "Complete") { throw "sustained trace with losses finalized as complete" }
-                # Two events per call, three calls per iteration, plus each
-                # pacing Sleep; startup and shutdown add a few hundred more.
-                $sleeps = if ($null -ne $m.sleeps) { [double]$m.sleeps } else { 0.0 }
-                $expected = 6.0 * $m.iterations + 2.0 * $sleeps
                 # V1: missing events with no loss record are a silent loss.
                 if ($lossRecords -eq 0 -and $events -lt $expected) { throw "silent loss: $events events, at least $expected expected, no loss record" }
-                # Independent accounting: workload's own per-API counts
-                # against the Trace's per-API enter counts.
-                $accounting = @()
                 if ($null -ne $m.calls) {
-                    foreach ($prop in $m.calls.PSObject.Properties) {
-                        $api = $prop.Name; $called = [double]$prop.Value
-                        $stat = @($inspect.api_stats | Where-Object { $_.api -match "(^|[!.:])$api$" })
-                        $entered = [double](($stat | Measure-Object -Property enter -Sum).Sum)
-                        $left = [double](($stat | Measure-Object -Property leave -Sum).Sum)
-                        $class = if ($stat.Count -eq 0 -or $entered -eq 0) { "not_hooked" }
-                            elseif ($entered -lt $called) { "lost" }
-                            elseif ($entered -gt $called) { "extra" }
-                            else { "exact" }
+                    foreach ($row in $accounting) {
+                        $api = $row.api; $called = $row.called; $entered = $row.enter
+                        $left = $row.leave; $class = $row.class
                         # The CRT and startup also call the heap; nothing else
                         # outside the loop calls GetCurrentProcessId or Sleep.
                         $extraAllowed = if ($api -in @("HeapAlloc", "HeapFree")) { 100000 } else { 16 }
-                        $accounting += [ordered]@{ api = $api; called = $called; enter = $entered; leave = $left; class = $class; difference = $entered - $called }
                         if ($class -eq "not_hooked") { throw "$name`: the workload called $api $called times but the trace has no event for it" }
                         if ($class -eq "lost" -and $lossRecords -eq 0) { throw "$name`: silent loss on $api ($entered of $called calls recorded, no loss record)" }
                         if ($class -eq "extra" -and ($entered - $called) -gt $extraAllowed) { throw "$name`: $api has $($entered - $called) more enter events than calls" }
@@ -188,41 +372,20 @@ try {
                 } else {
                     throw "measurement.json has no per-API call counts"
                 }
-                $result = [ordered]@{
-                    run = $name; seconds = $run.seconds; rate = $run.rate
-                    threads = $run.threads
-                    app_seconds = $appSeconds; iterations = $m.iterations; pacing_sleeps = $sleeps
-                    app_iterations_per_second = $itersPerSecond
-                    app_iterations_per_second_by_second = $m.per_second
-                    baseline_iterations_per_second = $baselineRate
-                    throughput_ratio = $(if ($baselineRate) { $baselineRate / $itersPerSecond } else { $null })
-                    trace_events = $events
-                    application_events_expected = $expected
-                    missing_events_estimate = [Math]::Max(0, $expected - $events)
-                    loss_records = $lossRecords; trace_bytes = $traceBytes
-                    api_accounting = $accounting
-                    event_integrity = $integrity
-                    host_events_per_second = $(if ($appSeconds -gt 0) { $events / $appSeconds } else { $null })
-                    host_queue_peak_bytes = $queuePeak
-                    host_queue_full = $queueFull
-                    host_drain_wait_ms = $drainWaitMs
-                    host_conversion_wall_ms = $conversionMs
-                    # V7: Host time after it saw the target exit. The old wall
-                    # time estimate included launch, injection and signature
-                    # checks, and is kept only for comparison.
-                    backlog_after_exit_ms = $afterExitMs
-                    wall_minus_app_ms = $wall.Elapsed.TotalMilliseconds - 1000.0 * $appSeconds
-                    host_peak_working_set_bytes = $hostPeakWs
-                    host_peak_private_bytes = $hostPeakPrivate
-                    target_peak_working_set_bytes = $targetPeakWs
-                    target_peak_private_bytes = $targetPeakPrivate
-                }
-                $results += $result
+                if ($null -ne $threadAccountingError) { throw "per-thread diagnostic failed: $threadAccountingError" }
+                if ($null -ne $coldDiagnosticError) { throw "cold diagnostic failed: $coldDiagnosticError" }
+                $result.run_assertions_passed = $true
                 Write-Report $false
                 $perSecond = ($m.per_second | ForEach-Object { "{0:N0}" -f $_ }) -join " "
                 Write-Host ("Sustained {0} ({1}): app {2:N0} it/s, events={3:N0} expected~{4:N0} missing~{5:N0} loss records={6} integrity={7}, queue peak={8:N0}B full={9} drain wait={10:N1}ms, backlog after exit={11:N0}ms, host peak private={12:N0}B, ratio={13}" -f $name, $arch, $itersPerSecond, $events, $expected, $result.missing_events_estimate, $lossRecords, $integrity, $queuePeak, $queueFull, $drainWaitMs, $result.backlog_after_exit_ms, $hostPeakPrivate, $(if ($result.throughput_ratio) { "{0:N2}x" -f $result.throughput_ratio } else { "n/a" }))
                 Write-Host "  per-second iterations: $perSecond"
-            } finally { Pop-Location }
+            } finally {
+                if ($mode -eq "capture" -and $null -ne $coldDir -and (Test-Path -LiteralPath $coldDir)) {
+                    try { Remove-Item -LiteralPath $coldDir -Recurse -Force }
+                    catch { Write-Warning "cold diagnostic temporary cleanup failed" }
+                }
+                Pop-Location
+            }
         }
     }
     # V3: the Host's memory must not grow with the recording length.

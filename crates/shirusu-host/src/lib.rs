@@ -576,6 +576,31 @@ impl CommittedRangeCollector {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OwnerEvidence {
+    Disabled,
+    Unknown,
+    Observed { generation: u64, raw_tid: u64 },
+    Conflicting,
+}
+
+impl OwnerEvidence {
+    fn observe(&mut self, control: &[u8], generation: u64) {
+        if matches!(self, Self::Disabled | Self::Conflicting) { return; }
+        let read = |offset: usize| control.get(offset..offset + 8)
+            .and_then(|bytes| bytes.try_into().ok()).map(u64::from_le_bytes);
+        let raw_tid = read(layout::OFF_OWNER_THREAD_ID);
+        let observed = match raw_tid {
+            Some(raw_tid) if raw_tid > 0 && raw_tid <= u64::from(u32::MAX)
+                && read(layout::OFF_GENERATION) == Some(generation)
+                && read(layout::OFF_LAYOUT_VERSION) == Some(layout::LAYOUT_VERSION) =>
+                    Self::Observed { generation, raw_tid },
+            _ => Self::Conflicting,
+        };
+        *self = if *self == Self::Unknown || *self == observed { observed } else { Self::Conflicting };
+    }
+}
+
 /// Ring 1 本分の Drain Worker。単一読み手を前提とし、複数 Worker で同じ Ring を扱わない。
 ///
 /// 回収は必ず検証付き経路を通る (R2): 共有領域を Host 側バッファへコピーし
@@ -619,6 +644,7 @@ pub struct DrainWorker {
     /// 共有メモリの矛盾で Ring を停止したかどうか。
     pub integrity_lost: bool,
     degraded_seen: u64,
+    owner_evidence: OwnerEvidence,
 }
 impl DrainWorker {
     /// 領域が `cfg` を収めなければ Err。`expected_generation` は Control 領域の
@@ -658,6 +684,7 @@ impl DrainWorker {
             total_events: 0,
             integrity_lost: false,
             degraded_seen: 0,
+            owner_evidence: OwnerEvidence::Disabled,
         }
     }
     fn ensure_image(&mut self) {
@@ -690,6 +717,11 @@ impl DrainWorker {
                 return DrainBatch::default();
             }
         };
+        if self.owner_evidence != OwnerEvidence::Disabled {
+            if let Some(snapshot) = self.reader.control_snapshot() {
+                self.owner_evidence.observe(&chunk.control, snapshot.generation);
+            }
+        }
         let batch = DrainBatch {
             events,
             sequence_gaps: self.reader.take_sequence_gaps(),
@@ -698,6 +730,12 @@ impl DrainWorker {
         self.process_batch(&batch);
         batch
     }
+    pub(crate) fn enable_owner_evidence(&mut self) { self.owner_evidence = OwnerEvidence::Unknown; }
+
+    pub(crate) fn owner_evidence(&self) -> OwnerEvidence {
+        if self.is_stopped() { OwnerEvidence::Conflicting } else { self.owner_evidence }
+    }
+
     /// CaptureSession writes completion events directly and never consumes the
     /// diagnostic correlated-completion counter. Avoid retaining all closed IDs
     /// there. Open-call tracking and unknown-termination detection stay enabled.
@@ -2221,5 +2259,40 @@ mod tests {
         let observed =
             wait_for_ring_generation(shm.control(), 0, std::time::Duration::from_millis(50));
         assert_eq!(observed, Err(0));
+    }
+}
+
+#[cfg(test)]
+mod owner_diagnostic_tests {
+    use super::*;
+    use shirusu_transport::shm::Image;
+
+    fn chunk(cfg: RingConfig, generation: u64, raw_tid: u64) -> CommittedChunk {
+        let image = Image::initialized(cfg, generation, raw_tid);
+        CommittedChunk { control: image[..layout::CONTROL_SIZE].to_vec(), ..Default::default() }
+    }
+
+    #[test]
+    fn owner_evidence_uses_only_validated_incarnations_and_latches_conflict() {
+        let cfg = RingConfig::new(16, 512);
+        let mut old = DrainWorker::for_chunks(cfg, 1);
+        old.enable_owner_evidence();
+        old.ingest_chunk(&chunk(cfg, 1, 99));
+        assert_eq!(old.owner_evidence(), OwnerEvidence::Observed { generation: 1, raw_tid: 99 });
+        old.ingest_chunk(&chunk(cfg, 1, 100));
+        assert_eq!(old.owner_evidence(), OwnerEvidence::Conflicting);
+        old.ingest_chunk(&chunk(cfg, 1, 99));
+        assert_eq!(old.owner_evidence(), OwnerEvidence::Conflicting);
+
+        let mut new = DrainWorker::for_chunks(cfg, 2);
+        new.enable_owner_evidence();
+        new.ingest_chunk(&chunk(cfg, 2, 100));
+        assert_eq!(new.owner_evidence(), OwnerEvidence::Observed { generation: 2, raw_tid: 100 });
+        new.ingest_chunk(&chunk(cfg, 3, 99));
+        assert!(new.is_stopped());
+        assert_eq!(new.owner_evidence(), OwnerEvidence::Conflicting);
+        let mut disabled = DrainWorker::for_chunks(cfg, 1);
+        disabled.ingest_chunk(&chunk(cfg, 1, 99));
+        assert_eq!(disabled.owner_evidence(), OwnerEvidence::Disabled);
     }
 }

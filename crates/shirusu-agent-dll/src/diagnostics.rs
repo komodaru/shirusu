@@ -240,3 +240,49 @@ pub fn report_inline(outcome: &shirusu_hook::engine::InlineInstallOutcome) {
         text,
     );
 }
+
+// Separate opt-in files from native fault evidence. Each fresh attach gets
+// its own immutable Agent-bound view. Keep a bounded number of views alive
+// for the process lifetime; never unmap in a Detour or replace a global sink.
+use shirusu_agent::cold_sidecar;
+use std::sync::atomic::AtomicUsize;
+static COLD_RESERVATIONS: AtomicUsize = AtomicUsize::new(0);
+
+pub(crate) fn prepare_cold(session: u64) -> Option<&'static cold_sidecar::MappingWords> {
+    let dir = std::env::var_os("SHIRUSU_COLD_DIAGNOSTIC_DIR")?;
+    match cold_mapping(std::path::Path::new(&dir), session) {
+        Ok(words) => Some(words),
+        Err(error) => {
+            eprintln!("shirusu cold diagnostics unavailable: {error}");
+            None
+        }
+    }
+}
+
+fn cold_mapping(dir: &std::path::Path, session: u64) -> std::io::Result<&'static cold_sidecar::MappingWords> {
+    use std::os::windows::io::AsRawHandle;
+    let ordinal = cold_sidecar::reserve_mapping(&COLD_RESERVATIONS)
+        .ok_or_else(|| std::io::Error::other("cold diagnostic lifetime mapping limit reached"))?;
+    let pid = std::process::id();
+    let bytes = (cold_sidecar::WORDS * 8) as u32;
+    std::fs::create_dir_all(dir)?;
+    let file = std::fs::OpenOptions::new().read(true).write(true).create_new(true)
+        .open(dir.join(format!("cold-{session}-{pid}-{ordinal}.bin")))?;
+    file.set_len(u64::from(bytes))?;
+    // SAFETY: the open file has exactly bytes bytes; mapping is unnamed.
+    let mapping = unsafe { CreateFileMappingW(file.as_raw_handle(), std::ptr::null(),
+        PAGE_READWRITE, 0, bytes, std::ptr::null()) };
+    if mapping.is_null() { return Err(std::io::Error::last_os_error()); }
+    // SAFETY: mapping covers bytes, which is the sole length used below.
+    let view = unsafe { MapViewOfFile(mapping, FILE_MAP_WRITE, 0, 0, bytes as usize) };
+    // SAFETY: the handle is owned here, and the view has its own reference.
+    unsafe { CloseHandle(mapping) };
+    if view.Value.is_null() { return Err(std::io::Error::last_os_error()); }
+    // SAFETY: fresh page-aligned mapped file of exactly the array size;
+    // atomic words are zeroable. We deliberately retain this distinct view
+    // until process exit. The lifetime allocation cap bounds retained memory.
+    // A later Agent has a different view and cannot invalidate this reference.
+    let words: &'static cold_sidecar::MappingWords = unsafe { &*view.Value.cast() };
+    cold_sidecar::initialize(words, session, pid);
+    Ok(words)
+}

@@ -859,14 +859,14 @@ static void done(const char *what, HRESULT hr) {
 }
 
 
-static void widen(WCHAR *to, const char *from) {
+static void widen(unsigned short *to, const char *from) {
     while ((*to++ = (unsigned char)*from++) != 0) {
     }
 }
 
 /* 名前の値。塊が返れば呼んだ側に渡す。 */
-static void *ask(void *reader, const char *name) {
-    WCHAR wide[64];
+static void *named(void *reader, const char *name) {
+    unsigned short wide[64];
     DWORD value[4], i;
     HRESULT hr;
     void *inner = NULL;
@@ -901,7 +901,7 @@ static void listed(void *reader) {
     hr = CALL1(reader, 6, &names);
     done("enum", hr);
     while (hr == 0) {
-        WCHAR *name = NULL;
+        unsigned short *name = NULL;
         DWORD got = 0;
         char narrow[64];
         int i = 0;
@@ -946,13 +946,13 @@ static void released(const char *what, void *object) {
 }
 
 static void block(void *reader, const char *name, const char *const *inside, int count) {
-    void *inner = ask(reader, name);
+    void *inner = named(reader, name);
     int i;
     if (inner == NULL) {
         return;
     }
     for (i = 0; i < count; i++) {
-        ask(inner, inside[i]);
+        named(inner, inside[i]);
     }
     listed(inner);
     released("inner", inner);
@@ -971,7 +971,7 @@ static void frame_of(void *decoder, int n) {
     reader = opened(frame, FRAME_METADATA);
     if (reader != NULL) {
         for (i = 0; i < 5; i++) {
-            ask(reader, names[i]);
+            named(reader, names[i]);
         }
         block(reader, "/grctlext", inside, 1);
         listed(reader);
@@ -1008,12 +1008,12 @@ void entry(void) {
             reader = opened(decoder, DECODER_METADATA);
             if (reader != NULL) {
                 for (i = 0; i < 6; i++) {
-                    ask(reader, whole[i]);
+                    named(reader, whole[i]);
                 }
                 block(reader, "/logscrdesc", screen, 1);
                 listed(reader);
                 for (i = 0; i < 2; i++) {
-                    ask(reader, whole[i * 2]);
+                    named(reader, whole[i * 2]);
                 }
                 released("reader", reader);
             }

@@ -885,7 +885,11 @@ static void *named(void *reader, const char *name) {
         put(" vt=");
         put_hex(value[0] & 0xffffu);
         put(" ");
-        put_hex(value[2]);
+        if ((value[0] & 0xffffu) == 30) {
+            put((const char *)value[2]);
+        } else if ((value[0] & 0xffffu) != 13) {
+            put_hex(value[2]);
+        }
         if ((value[0] & 0xffffu) == 13) {
             static const GUID reader_iid = {0x30989668, 0xe1c9, 0x4597, {0xb3, 0x95, 0x45, 0x8e, 0xed, 0xb8, 0x08, 0xdf}};
             put(" qi");

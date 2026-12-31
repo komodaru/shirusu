@@ -852,7 +852,7 @@ static void used(void *bitmap) {
         line("  references", references(bitmap));
         RELEASE(lock);
     }
-    CALL2(wic, NEW_CONVERTER, &second, 0);
+    CALL1(wic, NEW_CONVERTER, &second);
     SetLastError(MARK);
     if (second != NULL) {
         show("  convert", CALL7(second, INITIALIZE, bitmap, &formats[F_BGRA].guid, 0, NULL, 0, 0, 0));

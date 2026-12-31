@@ -3,11 +3,11 @@
 #[path = "../../shirusu-compare/tests/common/mod.rs"]
 mod common;
 use common::{Builder, Env};
-use shirusu_compare::{compare_traces, NormTrace};
+use shirusu_compare::{compare_traces, NormTrace, NormValue};
 use shirusu_trace::{
     compact::{decode_values, encode_values},
     reader::ReadTrace,
-    schema::{Ty, TypedValue},
+    schema::{CapturedValue, Ty, TypedValue},
     writer::FinalizationInfo,
     TraceWriter,
 };
@@ -193,5 +193,48 @@ fn failed_or_unfinished_close_does_not_satisfy_lifecycle_rule() {
         }
         let trace = b.finish(FinalizationInfo::default(), &[]);
         assert!(!shirusu_test::evaluate(&rule, &trace).all_passed());
+    }
+
+    // Exercise the return-value check itself: a failed CloseHandle has a
+    // meaningful captured LastError, not the successful call's stale value.
+    for (returned, expected_closed) in [(0, false), (1, true), (-1, true)] {
+        let mut b = Builder::new(Env::default());
+        b.create_file(1, 0, "x");
+        b.close_handle(2, 0);
+        let types = [Ty::I32, Ty::U32];
+        let event = b.events.last_mut().unwrap();
+        let mut values = decode_values(&types, event.args.as_ref().unwrap()).unwrap();
+        values[0].value = TypedValue::I32(returned);
+        if returned == 0 {
+            values[1] = CapturedValue::captured(TypedValue::U32(6));
+        }
+        event.args = Some(encode_values(&types, &values).unwrap());
+        let trace = b.finish(FinalizationInfo::default(), &[]);
+
+        let norm = NormTrace::build(&trace);
+        assert_eq!(norm.objects.len(), 1);
+        let close = norm
+            .calls
+            .iter()
+            .find(|call| call.raw_call_id == 2)
+            .unwrap();
+        assert_eq!(
+            close.referenced.as_slice(),
+            std::slice::from_ref(&norm.objects[0].key)
+        );
+        assert!(close.enter.is_some() && close.aborted.is_none());
+        let leave = close.leave.as_ref().unwrap();
+        assert!(leave.fully_captured);
+        let ret = leave
+            .fields
+            .iter()
+            .find(|field| field.name == "return")
+            .unwrap();
+        assert_eq!(ret.value, NormValue::Int(i128::from(returned)));
+        assert_eq!(
+            shirusu_test::evaluate(&rule, &trace).all_passed(),
+            expected_closed,
+            "CloseHandle BOOL return {returned}"
+        );
     }
 }

@@ -887,7 +887,10 @@ static void *named(void *reader, const char *name) {
         put(" ");
         put_hex(value[2]);
         if ((value[0] & 0xffffu) == 13) {
-            inner = (void *)value[2];
+            static const GUID reader_iid = {0x30989668, 0xe1c9, 0x4597, {0xb3, 0x95, 0x45, 0x8e, 0xed, 0xb8, 0x08, 0xdf}};
+            put(" qi");
+            QUERY((void *)value[2], &reader_iid, &inner);
+            RELEASE((void *)value[2]);
         }
     }
     done("get", hr);

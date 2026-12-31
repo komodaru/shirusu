@@ -1,4 +1,4 @@
-/* OnLoad で作った、ゲストの作った流れの GIF のメタデータの読み手。 */
+/* OnDemand で作った、ゲストの作った流れの GIF のメタデータの読み手。 */
 #include "wic.h"
 
 static const unsigned char data[] = {
@@ -994,8 +994,8 @@ void entry(void) {
     int i;
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     wic = factory();
-    for (order = 2; order < 3; order++) {
-        load = order == 2 ? 1 : 0;
+    for (order = 0; order < 2; order++) {
+        load = 0;
         for (n = 0; n < FILES; n++) {
             void *decoder = NULL, *reader;
             DWORD count = 0;

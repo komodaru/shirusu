@@ -1958,4 +1958,5 @@ void entry(void) {
         }
         SetLastError(MARK);
     }
+    ExitProcess(0);
 }

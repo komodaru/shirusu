@@ -68,46 +68,24 @@ static void order(const int (*s)[2], int n, char *text) {
         RELEASE(decoder);
 }
 
-static const int shapes[][2] = {
-    {1, 1},  {2, 2},  {3, 3},  {4, 4},  {5, 5},  {6, 6},  {7, 7},   {8, 8},   {9, 9},   {10, 10}, {12, 12}, {15, 15},
-    {16, 16}, {17, 17}, {20, 20}, {24, 24}, {31, 31}, {32, 32}, {33, 33}, {40, 40}, {48, 48}, {63, 63}, {64, 64},
-    {1, 2},  {2, 1},  {2, 3},  {3, 2},  {2, 4},  {4, 2},  {2, 8},   {8, 2},   {4, 16},  {16, 4},  {1, 64},  {64, 1},
-};
-#define SHAPES ((int)(sizeof shapes / sizeof *shapes))
+static const int sides[] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 15, 16, 17, 20, 24, 31, 32, 33, 48};
+#define SIDES ((int)(sizeof sides / sizeof *sides))
+#define SHAPES (SIDES * SIDES)
 
 void entry(void) {
-    char text[64];
-    int i, j, n;
+    char text[64], row[SHAPES + 1];
+    int i, j;
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     wic = factory();
     for (i = 0; i < SHAPES; i++) {
-        char row[64];
         for (j = 0; j < SHAPES; j++) {
-            int pair[2][2] = {{shapes[i][0], shapes[i][1]}, {shapes[j][0], shapes[j][1]}};
+            int pair[2][2] = {{sides[i / SIDES], sides[i % SIDES]}, {sides[j / SIDES], sides[j % SIDES]}};
             order((const int (*)[2])pair, 2, text);
             row[j] = text[0];
         }
         row[SHAPES] = 0;
-        line("row", i);
         put(row);
         put("\n");
-    }
-    for (n = 2; n <= 12; n++) {
-        int many[32][2];
-        for (i = 0; i < n; i++)
-            many[i][0] = many[i][1] = 16;
-        order((const int (*)[2])many, n, text);
-        put("same ");
-        put(text);
-        put("\n");
-        for (i = 0; i < n; i++)
-            many[i][0] = many[i][1] = 16 + 16 * i;
-        if (n <= 4) {
-            order((const int (*)[2])many, n, text);
-            put("up ");
-            put(text);
-            put("\n");
-        }
     }
     ExitProcess(42);
 }

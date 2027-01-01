@@ -153,25 +153,26 @@ static char pair(struct item x, struct item y) {
     return got[0] == 0 ? '0' : got[0] == 99 ? '?' : '1';
 }
 
-static const int sizes[][2] = {{4, 4}, {6, 5}, {8, 8}, {9, 9}, {16, 16}, {20, 20}, {32, 32}, {8, 2}, {2, 8}};
-static const int kinds[] = {1, 4, 8, 16, 24, 32, 106, 104};
-#define SIZES 9
-#define KINDS 8
+static const int cases[][4] = {{8, 8, 12, 12}, {1, 1, 12, 12}, {24, 24, 12, 12}, {24, 32, 12, 12}, {32, 24, 12, 12}, {8, 32, 4, 4}, {32, 8, 12, 12}, {16, 32, 8, 8}, {24, 32, 30, 30}, {4, 8, 30, 30}, {106, 106, 12, 12}, {32, 106, 12, 12}, {106, 32, 12, 12}};
 
 void entry(void) {
-    char row[SIZES * KINDS + 1];
-    int i, j;
+    char row[61];
+    int k, i, j;
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     wic = factory();
-    for (i = 0; i < SIZES * KINDS; i++) {
-        struct item x = {sizes[i % SIZES][0], sizes[i % SIZES][1], kinds[i / SIZES]};
-        for (j = 0; j < SIZES * KINDS; j++) {
-            struct item y = {sizes[j % SIZES][0], sizes[j % SIZES][1], kinds[j / SIZES]};
-            row[j] = pair(x, y);
+    for (k = 0; k < (int)(sizeof cases / sizeof *cases); k++) {
+        struct item b = {cases[k][2], cases[k][3], cases[k][1]};
+        put("case\n");
+        for (i = 1; i <= 60; i++) {
+            for (j = 1; j <= 60; j++) {
+                struct item a = {i, j, cases[k][0]};
+                char first = pair(a, b), second = pair(b, a);
+                row[j - 1] = first == '0' ? '>' : second == '0' ? '<' : '=';
+            }
+            row[60] = 0;
+            put(row);
+            put("\n");
         }
-        row[SIZES * KINDS] = 0;
-        put(row);
-        put("\n");
     }
     ExitProcess(42);
 }

@@ -1,7 +1,7 @@
 #include "wicfile.h"
 
-IMPORT BOOL WINAPI SetFileTime(HANDLE file, const void *created, const void *accessed, const void *written);
-IMPORT BOOL WINAPI GetFileTime(HANDLE file, void *created, void *accessed, void *written);
+typedef BOOL(WINAPI *set_time)(HANDLE, const void *, const void *, const void *);
+typedef BOOL(WINAPI *get_time)(HANDLE, void *, void *, void *);
 
 static const unsigned short name[] = {'w', 'i', 'c', 's', 't', 't', 'i', 'm', 'e', '.', 't', 'm', 'p', 0};
 
@@ -26,7 +26,7 @@ void entry(void) {
     wic = factory();
     file = CreateFileA("wicsttime.tmp", 0x40000000u, 0, NULL, 2, 0, NULL);
     WriteFile(file, "abcdefghijkl", 12, &done, NULL);
-    line("set", SetFileTime(file, (void *)&times[0], (void *)&times[2], (void *)&times[4]));
+    line("set", ((set_time)GetProcAddress(GetModuleHandleA("kernel32.dll"), "SetFileTime"))(file, (void *)&times[0], (void *)&times[2], (void *)&times[4]));
     CloseHandle(file);
     CALL1(wic, NEW_STREAM, &in);
     show("open", CALL2(in, STREAM_FROM_FILE, name, 0x80000000u));
@@ -39,7 +39,7 @@ void entry(void) {
     RELEASE(part);
     RELEASE(in);
     file = CreateFileA("wicsttime.tmp", 0x80000000u, 1, NULL, 3, 0, NULL);
-    line("get", GetFileTime(file, (void *)&got[0], (void *)&got[2], (void *)&got[4]));
+    line("get", ((get_time)GetProcAddress(GetModuleHandleA("kernel32.dll"), "GetFileTime"))(file, (void *)&got[0], (void *)&got[2], (void *)&got[4]));
     for (i = 0; i < 6; i++) {
         line("  time", got[i]);
     }

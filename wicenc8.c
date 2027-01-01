@@ -120,7 +120,7 @@ void entry(void) {
         called(" format", CALL1(frame, 6, &g), stream);
         dump(" out=", (const unsigned char *)&g, 16);
     }
-    called(" pixels", write_lines(2, 16, 32), stream);
+    called(" pixels", write_lines(2, 24, 48), stream);
     finish();
     ExitProcess(42);
 }

@@ -45,7 +45,7 @@ static void one(const char *name, DWORD code, DWORD w, DWORD h, DWORD stride) {
     GUID format = {0x6fddc324, 0x4e03, 0x4bfe, {0xb1, 0x85, 0x3d, 0x77, 0x76, 0x8d, 0xc9, 0}};
     static const DWORD colors[4] = {0xff000000, 0xffff0000, 0x8000ff00, 0xff0000ff};
     DWORD i;
-    format.Data4[7] = (BYTE)code;
+    format.data4[7] = (BYTE)code;
     put(name);
     put("\r\n");
     for (i = 0; i < sizeof target; i++) {

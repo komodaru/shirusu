@@ -67,8 +67,8 @@ static void one(const char *name, DWORD code, DWORD w, DWORD h, DWORD stride) {
         called(" palette", CALL1(frame, 8, palette), stream);
     }
     called(" pixels", CALL4(frame, 10, h, stride, stride * h, pixels), stream);
-    called(" framecommit", CALL1(frame, 12, 0) , stream);
-    called(" commit", CALL1(encoder, 11, 0), stream);
+    called(" framecommit", CALL0(frame, 12), stream);
+    called(" commit", CALL0(encoder, 11), stream);
     i = position(stream);
     if (i < sizeof target) {
         dump(" file=", target, i);

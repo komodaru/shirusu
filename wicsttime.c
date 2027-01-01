@@ -1,5 +1,7 @@
 #include "wicfile.h"
 
+IMPORT void *WINAPI GetModuleHandleA(const char *name);
+IMPORT void *WINAPI GetProcAddress(void *module, const char *name);
 typedef BOOL(WINAPI *set_time)(HANDLE, const void *, const void *, const void *);
 typedef BOOL(WINAPI *get_time)(HANDLE, void *, void *, void *);
 

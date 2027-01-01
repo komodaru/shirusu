@@ -1,5 +1,5 @@
 /* アイコンの二枚の絵の並び。 */
-#include "wicfile.h"
+#include "wicmeta.h"
 
 static unsigned char buf[1 << 18];
 static unsigned char got[1 << 16];

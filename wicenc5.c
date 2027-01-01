@@ -86,10 +86,10 @@ static void case_of(const char *name) {
     opened();
 }
 
-static const GUID IID_UNKNOWN = {0x00000000, 0x0000, 0x0000, {0xc0, 0, 0, 0, 0, 0, 0, 0x46}};
+static const GUID MY_UNKNOWN = {0x00000000, 0x0000, 0x0000, {0xc0, 0, 0, 0, 0, 0, 0, 0x46}};
 static const GUID IID_ENC = {0x00000103, 0xa8f2, 0x4877, {0xba, 0x0a, 0xfd, 0x2b, 0x66, 0x45, 0xfb, 0x94}};
 static const GUID IID_FRAME = {0x00000105, 0xa8f2, 0x4877, {0xba, 0x0a, 0xfd, 0x2b, 0x66, 0x45, 0xfb, 0x94}};
-static const GUID IID_SOURCE = {0x00000120, 0xa8f2, 0x4877, {0xba, 0x0a, 0xfd, 0x2b, 0x66, 0x45, 0xfb, 0x94}};
+static const GUID MY_SOURCE = {0x00000120, 0xa8f2, 0x4877, {0xba, 0x0a, 0xfd, 0x2b, 0x66, 0x45, 0xfb, 0x94}};
 static DWORD count(void *o) {
     CALL0(o, 1);
     return CALL0(o, 2);
@@ -118,7 +118,7 @@ static void asked(const char *label, void *o, const GUID *iid) {
 static void seek(DWORD to) {
     CALL4(stream, STREAM_SEEK, to, 0, 0, 0);
 }
-static void *colors_of(DWORD value) {
+static void *colors_made(DWORD value) {
     void *palette = NULL;
     static DWORD colors[2];
     colors[0] = value;
@@ -152,13 +152,13 @@ void entry(void) {
     counts("framecommit");
     CALL0(encoder, 11);
     counts("commit");
-    asked("encoder-unknown", encoder, &IID_UNKNOWN);
+    asked("encoder-unknown", encoder, &MY_UNKNOWN);
     asked("encoder-encoder", encoder, &IID_ENC);
     asked("encoder-frame", encoder, &IID_FRAME);
-    asked("frame-unknown", frame, &IID_UNKNOWN);
+    asked("frame-unknown", frame, &MY_UNKNOWN);
     asked("frame-frame", frame, &IID_FRAME);
-    asked("frame-source", frame, &IID_SOURCE);
-    asked("bag-unknown", bag, &IID_UNKNOWN);
+    asked("frame-source", frame, &MY_SOURCE);
+    asked("bag-unknown", bag, &MY_UNKNOWN);
     line("release-encoder", CALL0(encoder, 2));
     encoder = NULL;
     counts("encoder-gone");
@@ -190,7 +190,7 @@ void entry(void) {
     }
     case_of("palette-copy");
     {
-        void *a = colors_of(0xff102030), *b = colors_of(0xff405060);
+        void *a = colors_made(0xff102030), *b = colors_made(0xff405060);
         SetLastError(MARK);
         called(" before-init", CALL1(frame, 8, a), stream);
         CALL1(frame, 3, bag);

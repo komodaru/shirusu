@@ -1,5 +1,8 @@
 #include "wicfile.h"
 
+IMPORT BOOL WINAPI SetFileTime(HANDLE file, const void *created, const void *accessed, const void *written);
+IMPORT BOOL WINAPI GetFileTime(HANDLE file, void *created, void *accessed, void *written);
+
 static const unsigned short name[] = {'w', 'i', 'c', 's', 't', 't', 'i', 'm', 'e', '.', 't', 'm', 'p', 0};
 
 static void whole(const char *label, void *in, DWORD flag) {

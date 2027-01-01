@@ -262,6 +262,7 @@ static void shapes(void) {
 
 static void sequences(void) {
     static const int top[] = {0, 0, 5, 1}, two[] = {0, 2, 5, 2};
+
     void *source = bitmap_of(0x0c, 5, 4, 24), *other = bitmap_of(0x0f, 5, 4, 32), *converter = NULL, *clipper = NULL;
     DWORD i;
     start("halves");
@@ -294,12 +295,12 @@ static void sequences(void) {
     source_written(source, NULL);
     finish();
     start("resolution-of-source");
-    CALL4(other, 4, 0, 0x406c0000, 0, 0x40620000);
+    CALL4(other, 10, 0, 0x406c0000, 0, 0x40620000);
     framed(0, 0, 0, 0);
     source_written(other, NULL);
     finish();
     start("resolution-zero");
-    CALL4(other, 4, 0, 0, 0, 0);
+    CALL4(other, 10, 0, 0, 0, 0);
     framed(0, 0, 0, 0);
     source_written(other, NULL);
     finish();

@@ -1,8 +1,8 @@
 /* アイコンの二枚の絵の並び。 */
 #include "wicmeta.h"
 
-static unsigned char buf[1 << 14];
-static unsigned char got[1 << 13];
+static unsigned char buf[1 << 16];
+static unsigned char got[1 << 16];
 
 static DWORD dib_size(int w, int h) { return 40 + (DWORD)w * 4 * h + (DWORD)((w + 31) / 32 * 4) * h; }
 
@@ -14,7 +14,7 @@ static void le(unsigned char *p, DWORD v, int n) {
 
 static DWORD build(const int (*s)[2], int n) {
     DWORD at = 6 + 16 * n, i, k;
-    for (i = 0; i < at + 4096; i++)
+    for (i = 0; i < at + 32768; i++)
         buf[i] = 0;
     le(buf + 2, 1, 2);
     le(buf + 4, n, 2);
@@ -68,24 +68,29 @@ static void order(const int (*s)[2], int n, char *text) {
         RELEASE(decoder);
 }
 
-static const int sides[] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 16, 17};
-#define SIDES ((int)(sizeof sides / sizeof *sides))
-#define SHAPES (SIDES * SIDES)
+static const int fixed[][2] = {{12, 12}, {24, 6}};
 
 void entry(void) {
-    char text[64], row[SHAPES + 1];
-    int i, j;
+    char text[64], row[61];
+    int k, i, j;
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     wic = factory();
-    for (i = 0; i < SHAPES; i++) {
-        for (j = 0; j < SHAPES; j++) {
-            int pair[2][2] = {{sides[i / SIDES], sides[i % SIDES]}, {sides[j / SIDES], sides[j % SIDES]}};
-            order((const int (*)[2])pair, 2, text);
-            row[j] = text[0];
+    for (k = 0; k < 2; k++) {
+        for (i = 1; i <= 60; i++) {
+            for (j = 1; j <= 60; j++) {
+                int pair[2][2] = {{i, j}, {fixed[k][0], fixed[k][1]}};
+                int back[2][2] = {{fixed[k][0], fixed[k][1]}, {i, j}};
+                char first, second;
+                order((const int (*)[2])pair, 2, text);
+                first = text[0];
+                order((const int (*)[2])back, 2, text);
+                second = text[0];
+                row[j - 1] = first == '0' ? '>' : second == '0' ? '<' : '=';
+            }
+            row[60] = 0;
+            put(row);
+            put("\n");
         }
-        row[SHAPES] = 0;
-        put(row);
-        put("\n");
     }
     ExitProcess(42);
 }

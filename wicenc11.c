@@ -85,7 +85,9 @@ static void called(const char *label, HRESULT hr) {
 }
 
 void entry(void) {
-    void *info = NULL;
+    void *converter = NULL;
+    BOOL can = 0;
+    GUID from = WIC_FORMAT(0x0c), to = WIC_FORMAT(0x0f);
     GUID format = WIC_FORMAT(0x0c);
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     wic = factory();
@@ -96,7 +98,9 @@ void entry(void) {
     (void)IID_BAG;
     (void)MICROSOFT;
     SetLastError(MARK);
-    called("info-unknown", CALL2(wic, NEW_COMPONENT_INFO, &NOTHING, &info));
+    CALL1(wic, NEW_CONVERTER, &converter);
+    SetLastError(MARK);
+    called("canconvert", CALL3(converter, CAN_CONVERT, &from, &to, &can));
     CALL1(wic, NEW_STREAM, &stream);
     CALL2(stream, STREAM_FROM_MEMORY, target, sizeof target);
     SetLastError(MARK);

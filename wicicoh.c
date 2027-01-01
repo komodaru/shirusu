@@ -55,7 +55,7 @@ static void order(const int (*s)[2], int n, char *text) {
         text[i] = '?';
         if (decoder == NULL)
             continue;
-        CALL2(decoder, GET_FRAME, i, &frame);
+        CALL2(decoder, 13, i, &frame);
         if (frame == NULL)
             continue;
         got[0] = 99;

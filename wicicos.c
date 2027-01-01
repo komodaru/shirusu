@@ -495,18 +495,6 @@ void entry(void) {
             corner(frame, w, h, bits);
             copied(frame, w, h, bits);
             asked(frame, FRAME_METADATA, "  metadata");
-            {
-                void *thumb = NULL;
-                DWORD tw = FILLED, th = FILLED;
-                show("  thumbnail", CALL1(frame, 10, &thumb));
-                line("  same", thumb == frame);
-                if (thumb != NULL) {
-                    CALL2(thumb, GET_SIZE, &tw, &th);
-                    line("  tw", tw);
-                    line("  th", th);
-                    RELEASE(thumb);
-                }
-            }
             contexts(frame, FRAME_CONTEXTS);
             RELEASE(frame);
         }

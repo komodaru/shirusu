@@ -418,68 +418,28 @@ static void sized_pair(const char *name, DWORD w, DWORD h, DWORD w2, DWORD h2) {
 }
 
 
-static void one_value(DWORD value) {
-    void *palette = palette_of(4);
-    DWORD i;
-    plain("range");
-    line("value", value);
-    for (i = 0; i < 6; i++) {
-        pixels[i] = (unsigned char)(i == 4 ? value : i % 4);
-    }
-    set_up(3, 2, 4);
-    lines(3, 2);
-    finish();
-    RELEASE(palette);
-}
-
 void entry(void) {
-    static const DWORD LOWS[] = {0, 0, 0, 0, 0, 0, 0};
-    static const DWORD HIGHS[] = {0x3f847ae1, 0x39b4484b, 0x3a000000, 0x36a00000, 0x36900000, 0x38100000, 0x2d3b0000};
-    void *palette, *other = NULL, *other_bag = NULL;
+    static const DWORD LOWS[] = {0xd2f1a9fc, 0xeb1c432d, 0x88e368f1, 0xa0b5ed8d, 0xca61b882, 0xa0b5ed8d, 0xee144531, 0xa0b5ed8d, 0xa0b5ed8d, 0x0, 0x0, 0x0, 0xd9d7bdbb, 0x0};
+    static const DWORD HIGHS[] = {0x3f50624d, 0x3f1a36e2, 0x3ee4f8b5, 0x3ec0c6f7, 0x3eb27476, 0x3eb0c6f7, 0x3eae32f0, 0x3ea0c6f7, 0x3e90c6f7, 0x3e900000, 0x3e800000, 0x3e700000, 0x3ddb7cdf, 0x3cb00000};
     DWORD i;
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     wic = factory();
-    palette = palette_of(4);
-    one_value(4);
-    one_value(9);
-    one_value(255);
-    plain("sizes");
-    called(" initialize", CALL1(frame, F_INITIALIZE, bag));
-    called(" 65536", CALL2(frame, F_SIZE, 65536, 1));
-    called(" 65535", CALL2(frame, F_SIZE, 65535, 65535));
-    called(" 70000h", CALL2(frame, F_SIZE, 1, 70000));
-    closed();
     plain("tiny");
     called(" initialize", CALL1(frame, F_INITIALIZE, bag));
-    for (i = 0; i < 7; i++) {
-        line("high", HIGHS[i]);
+    for (i = 0; i < 14; i++) {
+        line("index", i);
         called(" resolution", CALL4(frame, F_RESOLUTION, LOWS[i], HIGHS[i], LOWS[i], HIGHS[i]));
     }
     closed();
-    start("unopened");
-    stream = encoder = NULL;
-    clear();
-    CALL1(wic, NEW_STREAM, &stream);
-    CALL2(stream, STREAM_FROM_MEMORY, target, sizeof target);
-    CALL3(wic, ENCODER, &GIF, NULL, &encoder);
-    SetLastError(MARK);
-    called(" global", CALL1(encoder, ENC_PALETTE, palette));
-    called(" global-null", CALL1(encoder, ENC_PALETTE, NULL));
-    called(" frame", CALL2(encoder, ENC_FRAME, &other, &other_bag));
-    called(" commit", CALL0(encoder, ENC_COMMIT));
-    called(" initialize", CALL2(encoder, ENC_INITIALIZE, stream, 2));
-    called(" frame", CALL2(encoder, ENC_FRAME, &frame, &bag));
-    set_up(3, 2, 0);
-    fill_pixels(4);
-    lines(3, 2);
-    called(" framecommit", CALL0(frame, F_COMMIT));
-    called(" commit", CALL0(encoder, ENC_COMMIT));
-    called(" global-committed", CALL1(encoder, ENC_PALETTE, palette));
-    file();
+    start("bmp");
+    container = &BMP;
+    opened();
+    called(" initialize", CALL1(frame, F_INITIALIZE, bag));
+    for (i = 0; i < 14; i++) {
+        line("index", i);
+        called(" resolution", CALL4(frame, F_RESOLUTION, LOWS[i], HIGHS[i], LOWS[i], HIGHS[i]));
+    }
     closed();
-    plain("cached");
-    closed();
-    RELEASE(palette);
     RELEASE(wic);
     ExitProcess(42);
 }

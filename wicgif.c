@@ -1,4 +1,4 @@
-/* WriteSource に 32bppRGB・RGBA・PRGBA と 48・64 ビット、アルファだけの絵を渡した書き出し。 */
+/* GIF のエンコーダー。画素の形式の選び方、パレット、大域と局所の色の表、圧縮したバイトを測る。 */
 #include "wicfile.h"
 
 IMPORT HRESULT WINAPI CreateStreamOnHGlobal(HANDLE memory, int delete_on_release, void **stream);
@@ -24,10 +24,12 @@ IMPORT HRESULT WINAPI CreateStreamOnHGlobal(HANDLE memory, int delete_on_release
 #define F_SOURCE 11
 #define F_COMMIT 12
 #define F_METADATA 13
+#define NEW_PALETTE_SLOT 9
 
 static const GUID BMP = {0x0af1d87e, 0xfcfe, 0x4188, {0xbd, 0xeb, 0xa7, 0x90, 0x64, 0x71, 0xcb, 0xe3}};
 
-static unsigned char target[4096];
+static unsigned char target[65536];
+static unsigned char pixels[8192];
 static void *stream, *encoder, *frame, *bag;
 
 static DWORD position(void) {
@@ -107,12 +109,25 @@ static void finish(void) {
     closed();
 }
 
+static HRESULT write_lines(DWORD lines, DWORD stride, DWORD size) {
+    return CALL4(frame, F_PIXELS, lines, stride, size, pixels);
+}
+
 static void start(const char *name) {
     put(name);
     put("\r\n");
 }
 
 static unsigned char samples[1024];
+
+/* 大きさ w x h、形式 code の WIC のビットマップ。dpi が 0 でなければ解像度を決める。 */
+static void *bitmap_of(DWORD code, DWORD w, DWORD h, DWORD bits) {
+    GUID format = format_of_code(code);
+    DWORD stride = (w * bits + 7) / 8;
+    void *made = NULL;
+    CALL7(wic, NEW_BITMAP_MEMORY, w, h, &format, stride, stride * h, samples, &made);
+    return made;
+}
 
 static void source_written(void *source, const int *rect) {
     SetLastError(MARK);
@@ -133,62 +148,75 @@ static void framed(DWORD set, DWORD code, DWORD fw, DWORD fh) {
     SetLastError(MARK);
 }
 
-static void run(const char *name, void *source, DWORD which, DWORD code) {
-    static const GUID *const CONTAINERS[] = {&BMP, &PNG, &JPG};
-    container = CONTAINERS[which];
-    start(name);
-    line("container", which);
-    line("to", code);
-    framed(code == 0 ? 0 : 2, code, 0, 0);
-    source_written(source, NULL);
-    finish();
+static const DWORD COLORS[] = {0xff000000, 0xffff0000, 0xff00ff00, 0xff0000ff, 0xffffffff, 0x80123456, 0xff808080, 0x00abcdef,
+                               0xff102030, 0xff405060, 0xff708090, 0xffa0b0c0, 0xffd0e0f0, 0xff010203, 0xfffefdfc, 0xff7f7f7f};
+static const DWORD OPAQUE_COLORS[] = {0xff000000, 0xffff0000, 0xff00ff00, 0xff0000ff};
+
+static const GUID GIF = {0x1f8a5601, 0x7d4d, 0x4cbd, {0x9c, 0x82, 0x1b, 0xc8, 0xd4, 0xee, 0xb9, 0xa5}};
+static const DWORD COLORS[] = {0xff000000, 0xffff0000, 0xff00ff00, 0xff0000ff, 0xffffffff, 0x00123456, 0xff808080, 0x80abcdef};
+
+static void *palette_of(DWORD count) {
+    void *palette = NULL;
+    CALL1(wic, NEW_PALETTE_SLOT, &palette);
+    CALL2(palette, 4, COLORS, count);
+    return palette;
 }
 
-static const GUID RGB32 = {0xd98c6b95, 0x3efe, 0x47d6, {0xbb, 0x25, 0xeb, 0x17, 0x48, 0xab, 0x0c, 0xf1}};
-static const GUID RGBA32 = {0xf5c7ad2d, 0x6a8d, 0x43dd, {0xa7, 0xa8, 0xa2, 0x99, 0x35, 0x26, 0x1a, 0xe9}};
-static const GUID PRGBA32 = {0x3cc4a650, 0xa527, 0x4d37, {0xa9, 0x16, 0x31, 0x42, 0xc7, 0xeb, 0xed, 0xba}};
-static const GUID ALPHA8 = {0xe6cd0116, 0xeeba, 0x4161, {0xaa, 0x85, 0x27, 0xdd, 0x9f, 0xb3, 0xa8, 0x95}};
-
-static void every(const char *name, const GUID *format, DWORD bits) {
-    static const DWORD TARGETS[] = {0, 0x0c, 0x0f};
-    DWORD stride = 3 * bits / 8;
-    void *source = NULL;
-    DWORD i, j;
-    CALL7(wic, NEW_BITMAP_MEMORY, 3, 2, format, stride, stride * 2, samples, &source);
-    line(name, source != NULL);
-    if (source == NULL) {
-        return;
-    }
-    for (i = 0; i < 3; i++) {
-        for (j = 0; j < (i == 2 ? 2u : 3u); j++) {
-            /* 48・64 ビットの色の、形式を決めていない BMP は 64bppBGRAFixedPoint になる。 */
-            if (i == 0 && j == 0 && bits > 32) {
-                continue;
-            }
-            run(name, source, i, TARGETS[j]);
-        }
-    }
-    RELEASE(source);
-}
-
-static void common(const char *name, DWORD code, DWORD bits) {
+static void format_told(DWORD code) {
     GUID format = format_of_code(code);
-    every(name, &format, bits);
+    called(" format", CALL1(frame, F_FORMAT, &format));
+    line(" chosen", format.data4[7]);
+}
+
+/* 大きさ w x h、値 (i * step) % colors の絵を一度に書く。 */
+static void drawn(const char *name, DWORD w, DWORD h, DWORD colors, DWORD global, DWORD local, DWORD step) {
+    void *palette = colors ? palette_of(colors) : NULL;
+    DWORD i;
+    container = &GIF;
+    start(name);
+    for (i = 0; i < w * h; i++) {
+        pixels[i] = (unsigned char)((i * step / 3) % (colors ? colors : 256));
+    }
+    opened();
+    if (global) {
+        called(" global", CALL1(encoder, ENC_PALETTE, palette));
+    }
+    called(" initialize", CALL1(frame, F_INITIALIZE, bag));
+    called(" size", CALL2(frame, F_SIZE, w, h));
+    format_told(0x04);
+    if (local) {
+        called(" palette", CALL1(frame, F_PALETTE, palette));
+    }
+    called(" pixels", CALL4(frame, F_PIXELS, h, w, w * h, pixels));
+    finish();
+    if (palette != NULL) {
+        RELEASE(palette);
+    }
 }
 
 void entry(void) {
+    static const DWORD CODES[] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x08, 0x0c, 0x0f};
     DWORD i;
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     wic = factory();
-    for (i = 0; i < sizeof samples; i++) {
-        samples[i] = (unsigned char)(i * 53 + 7);
+    container = &GIF;
+    start("formats");
+    opened();
+    CALL1(frame, F_INITIALIZE, bag);
+    for (i = 0; i < 8; i++) {
+        line("asked", CODES[i]);
+        format_told(CODES[i]);
     }
-    every("rgb32", &RGB32, 32);
-    every("rgba32", &RGBA32, 32);
-    every("prgba32", &PRGBA32, 32);
-    every("alpha8", &ALPHA8, 8);
-    common("rgb48", 0x15, 48);
-    common("rgba64", 0x16, 64);
+    closed();
+    drawn("local4", 5, 3, 4, 0, 1, 5);
+    drawn("local5", 5, 3, 5, 0, 1, 5);
+    drawn("local2", 5, 3, 2, 0, 1, 5);
+    drawn("local8", 5, 3, 8, 0, 1, 5);
+    drawn("global", 5, 3, 4, 1, 0, 5);
+    drawn("both", 5, 3, 4, 1, 1, 5);
+    drawn("none", 5, 3, 0, 0, 0, 5);
+    drawn("flat", 64, 32, 4, 0, 1, 0);
+    drawn("long", 64, 64, 8, 0, 1, 7);
     RELEASE(wic);
     ExitProcess(42);
 }

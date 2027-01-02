@@ -4,8 +4,8 @@
 IMPORT HRESULT WINAPI CreateStreamOnHGlobal(HANDLE memory, int delete_on_release, void **stream);
 
 static const GUID PNG = {0x1b7cfaf4, 0x713f, 0x473c, {0xbb, 0xcd, 0x61, 0x37, 0x42, 0x5f, 0xae, 0xaf}};
-static unsigned char target[262144];
-static unsigned char pixels[262144];
+static unsigned char target[131072];
+static unsigned char pixels[131072];
 static DWORD seed;
 static DWORD dpi_mode, palette_mode;
 
@@ -27,6 +27,11 @@ static void pattern(DWORD kind, DWORD stride, DWORD height) {
                 v = noise();
             } else if (kind == 3) {
                 v = (unsigned char)((x % 5) * 40 + (y % 3));
+            }
+            if (kind == 4) {
+                v = noise() & 0x11;
+            } else if (kind == 5) {
+                v = noise() & 0x33;
             }
             pixels[y * stride + x] = v;
         }
@@ -96,8 +101,21 @@ void entry(void) {
     DWORD kind;
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     wic = factory();
-    save("huge noise", 0x0c, 190, 200, 24, 2);
-    save("huger noise", 0x0c, 200, 210, 24, 2);
+    save("gray1 big", 0x05, 800, 150, 1, 4);
+    save("gray2 big", 0x06, 400, 150, 2, 4);
+    save("gray4 big", 0x07, 300, 150, 4, 4);
+    save("gray4 noise", 0x07, 300, 150, 4, 2);
+    save("gray4 grad", 0x07, 300, 150, 4, 1);
+    save("bw big", 0x05, 800, 150, 1, 5);
+    palette_mode = 2;
+    save("idx1 big", 0x01, 800, 150, 1, 4);
+    palette_mode = 16;
+    save("idx4 big", 0x03, 300, 150, 4, 5);
+    palette_mode = 256;
+    save("idx8 big", 0x04, 300, 150, 8, 5);
+    save("idx8 grad", 0x04, 300, 150, 8, 1);
+    palette_mode = 0;
+    save("gray8 grad", 0x08, 300, 150, 8, 1);
     (void)dpi_mode;
     ExitProcess(42);
 }

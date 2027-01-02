@@ -417,19 +417,78 @@ static void sized_pair(const char *name, DWORD w, DWORD h, DWORD w2, DWORD h2) {
     RELEASE(palette);
 }
 
+
+static void next_frame(void) {
+    void *second = NULL, *second_bag = NULL;
+    called(" next", CALL2(encoder, ENC_FRAME, &second, &second_bag));
+    RELEASE(frame);
+    RELEASE(bag);
+    frame = second;
+    bag = second_bag;
+}
+
+static void after_commit(void) {
+    plain("after-commit");
+    fill_pixels(4);
+    set_up(3, 2, 4);
+    lines(3, 2);
+    called(" framecommit", CALL0(frame, F_COMMIT));
+    called(" commit", CALL0(encoder, ENC_COMMIT));
+    next_frame();
+    set_up(3, 2, 4);
+    lines(3, 2);
+    called(" framecommit", CALL0(frame, F_COMMIT));
+    called(" commit", CALL0(encoder, ENC_COMMIT));
+    next_frame();
+    file();
+    closed();
+}
+
+/* 全体の色の表を、見出しを書いた後に替える。second は 2 枚目の局所の表 (0 は無し)。 */
+static void changed_global(const char *name, DWORD first_global, DWORD changed, DWORD second) {
+    void *four = palette_of(4), *other = palette_of(changed);
+    plain(name);
+    fill_pixels(2);
+    if (first_global) {
+        called(" global", CALL1(encoder, ENC_PALETTE, four));
+    }
+    set_up(3, 2, first_global ? 0 : 4);
+    lines(3, 2);
+    called(" framecommit", CALL0(frame, F_COMMIT));
+    if (changed) {
+        called(" global-later", CALL1(encoder, ENC_PALETTE, other));
+    }
+    next_frame();
+    set_up(3, 2, second);
+    lines(3, 2);
+    finish();
+    RELEASE(four);
+    RELEASE(other);
+}
+
+static void resolutions(void) {
+    static const DWORD HIGH[] = {0x00000000, 0xc0240000, 0x3ff00000, 0x7ff00000, 0x7ff80000, 0x41f00000};
+    DWORD i;
+    plain("dpi-odd");
+    set_up(3, 2, 4);
+    for (i = 0; i < 6; i++) {
+        line("high", HIGH[i]);
+        called(" resolution", CALL4(frame, F_RESOLUTION, 0, HIGH[i], 0, HIGH[i]));
+    }
+    closed();
+}
+
 void entry(void) {
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     wic = factory();
-    listing();
-    stale();
-    short_frames();
-    resolved("dpi96", 0x40580000, 0x40580000);
-    resolved("dpi300", 0x4072c000, 0x4062c000);
-    clear_global("clear-global", 0);
-    clear_global("clear-both", 1);
-    palettes();
-    sized_pair("bigger", 2, 2, 5, 3);
-    sized_pair("smaller", 5, 3, 2, 2);
+    after_commit();
+    changed_global("later-none", 0, 0, 0);
+    changed_global("later-global", 0, 3, 0);
+    changed_global("later-global-local", 0, 3, 4);
+    changed_global("replaced", 1, 5, 0);
+    changed_global("replaced-local", 1, 5, 4);
+    changed_global("replaced-same", 1, 5, 5);
+    resolutions();
     RELEASE(wic);
     ExitProcess(42);
 }

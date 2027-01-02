@@ -1,5 +1,4 @@
-/* IWICBitmapFrameEncode::WriteSource: WIC のビットマップを源にした書き出し。大きさ・形式・解像度の引き継ぎ、矩形、形式の変換、
- * 誤った呼び出しの答えを測る。 */
+/* WriteSource にパレットの形式の絵を渡した書き出し。同じ深さの索引、色の形式への変換、JPEG、SetPalette の優先を測る。 */
 #include "wicfile.h"
 
 IMPORT HRESULT WINAPI CreateStreamOnHGlobal(HANDLE memory, int delete_on_release, void **stream);
@@ -186,47 +185,55 @@ static void run(const char *name, void *source, DWORD which, DWORD code, void *p
 static const DWORD GRAYS[] = {0xff000000, 0xff404040, 0xff808080, 0xffffffff};
 static const DWORD MIXED[] = {0xff112233, 0x80445566, 0x00778899, 0xffaabbcc};
 
+/* 源の絵の番号は 0 から 3 で、`high` なら上の方の番号も混ぜる。 */
+static void numbered(int high) {
+    DWORD i;
+    for (i = 0; i < sizeof samples; i++) {
+        samples[i] = (unsigned char)(high ? i * 53 + 7 : (i * 7 + i / 3) & 3);
+    }
+}
+
+static void every(const char *name, void *source, DWORD own) {
+    DWORD i;
+    for (i = 0; i < 3; i++) {
+        run(name, source, i, 0, NULL);
+    }
+    for (i = 0; i < 2; i++) {
+        run(name, source, i, 0x0c, NULL);
+        run(name, source, i, 0x0f, NULL);
+        run(name, source, i, own, NULL);
+    }
+}
+
 void entry(void) {
-    DWORD i, n;
     void *source, *other;
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     wic = factory();
-    for (i = 0; i < sizeof samples; i++) {
-        samples[i] = (unsigned char)(i * 53 + 7);
-    }
-    for (n = 1; n <= 4; n++) {
-        source = indexed(0x02, 2, MIXED, n);
-        run("idx2", source, 0, 0, NULL);
-        run("idx2", source, 1, 0x03, NULL);
-        RELEASE(source);
-    }
-    source = indexed(0x01, 1, MIXED, 2);
-    run("idx1", source, 0, 0x03, NULL);
-    run("idx1", source, 0, 0x04, NULL);
-    run("idx1", source, 1, 0x04, NULL);
-    RELEASE(source);
-    for (i = 0; i < sizeof samples; i++) {
-        samples[i] = (unsigned char)((i * 7 + i / 3) & 3);
-    }
+    numbered(0);
     source = indexed(0x04, 8, MIXED, 4);
-    run("low8", source, 0, 0, NULL);
-    run("low8", source, 0, 0x0c, NULL);
-    run("low8", source, 0, 0x0f, NULL);
-    run("low8", source, 0, 0x03, NULL);
-    run("low8", source, 1, 0x0c, NULL);
-    run("low8", source, 1, 0x0f, NULL);
-    run("low8", source, 1, 0x03, NULL);
-    run("low8", source, 1, 0x02, NULL);
-    run("low8", source, 2, 0, NULL);
+    every("idx8", source, 0x04);
     other = palette_of(GRAYS, 4);
     run("set", source, 0, 0, other);
     run("set", source, 1, 0, other);
     RELEASE(other);
     RELEASE(source);
     source = indexed(0x04, 8, GRAYS, 4);
-    run("gray", source, 0, 0, NULL);
-    run("gray", source, 1, 0, NULL);
-    run("gray", source, 2, 0, NULL);
+    every("gray", source, 0x04);
+    RELEASE(source);
+    numbered(1);
+    source = indexed(0x04, 8, MIXED, 4);
+    every("beyond", source, 0x04);
+    RELEASE(source);
+    source = indexed(0x03, 4, MIXED, 4);
+    every("idx4", source, 0x03);
+    RELEASE(source);
+    source = indexed(0x01, 1, MIXED, 2);
+    every("idx1", source, 0x01);
+    RELEASE(source);
+    source = indexed(0x02, 2, MIXED, 3);
+    run("idx2", source, 1, 0, NULL);
+    run("idx2", source, 1, 0x0c, NULL);
+    run("idx2", source, 2, 0, NULL);
     RELEASE(source);
     RELEASE(wic);
     ExitProcess(42);

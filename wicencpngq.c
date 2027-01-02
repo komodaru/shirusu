@@ -62,7 +62,7 @@ static GUID format_of_code(DWORD code) {
     return format;
 }
 
-static const GUID *container = &BMP;
+static const GUID *container = &PNG;
 
 static void clear(void) {
     fill(target, 0xee, sizeof target);

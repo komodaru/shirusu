@@ -66,6 +66,55 @@ static const GUID PNG = {0x1b7cfaf4, 0x713f, 0x473c, {0xbb, 0xcd, 0x61, 0x37, 0x
 static const GUID JPG = {0x19e4a5aa, 0x5662, 0x4fc5, {0xa0, 0xc0, 0x17, 0x58, 0x02, 0x8e, 0x10, 0x57}};
 static const GUID *container = &BMP;
 
+static void clear(void) {
+    fill(target, 0xee, sizeof target);
+}
+
+/* 流れ・エンコーダー・枠を作る。枠は初期化の前。 */
+static void opened(void) {
+    stream = encoder = frame = bag = NULL;
+    clear();
+    CALL1(wic, NEW_STREAM, &stream);
+    CALL2(stream, STREAM_FROM_MEMORY, target, sizeof target);
+    CALL3(wic, ENCODER, container, NULL, &encoder);
+    CALL2(encoder, ENC_INITIALIZE, stream, 2);
+    CALL2(encoder, ENC_FRAME, &frame, &bag);
+    SetLastError(MARK);
+}
+
+static void closed(void) {
+    if (bag != NULL) {
+        RELEASE(bag);
+    }
+    if (frame != NULL) {
+        RELEASE(frame);
+    }
+    if (encoder != NULL) {
+        RELEASE(encoder);
+    }
+    if (stream != NULL) {
+        RELEASE(stream);
+    }
+    stream = encoder = frame = bag = NULL;
+}
+
+static void file(void) {
+    DWORD end = position();
+    bytes(" file", target, end < sizeof target ? end : 0);
+}
+
+static void finish(void) {
+    called(" framecommit", CALL0(frame, F_COMMIT));
+    called(" commit", CALL0(encoder, ENC_COMMIT));
+    file();
+    closed();
+}
+
+static void start(const char *name) {
+    put(name);
+    put("\r\n");
+}
+
 static const GUID GIF = {0x1f8a5601, 0x7d4d, 0x4cbd, {0x9c, 0x82, 0x1b, 0xc8, 0xd4, 0xee, 0xb9, 0xa5}};
 static const DWORD COLORS[] = {0xff000000, 0xffff0000, 0xff00ff00, 0xff0000ff, 0xffffffff, 0x00123456, 0xff808080, 0x80abcdef};
 
@@ -79,6 +128,12 @@ static void *palette_of(DWORD count) {
 typedef unsigned short wchar_t;
 typedef struct { DWORD type; unsigned short vt, cf; DWORD hint; wchar_t *name; BYTE clsid[16]; } OPTION;
 IMPORT void WINAPI CoTaskMemFree(void *memory);
+
+static void plain(const char *name) {
+    start(name);
+    container = &GIF;
+    opened();
+}
 
 static void *made_palette(const DWORD *colors, DWORD count) {
     void *palette = NULL;
@@ -98,6 +153,13 @@ static void *source_of(DWORD code, DWORD w, DWORD h, DWORD bits, void *palette) 
         CALL1(made, IBITMAP_PALETTE, palette);
     }
     return made;
+}
+
+static void bytes_in(DWORD step) {
+    DWORD i;
+    for (i = 0; i < sizeof wide; i++) {
+        wide[i] = (unsigned char)(i * step);
+    }
 }
 
 static unsigned char out8[1024];
@@ -136,13 +198,6 @@ static void measured(const char *name, DWORD code, DWORD bits, DWORD w, DWORD h,
         }
     }
     RELEASE(source);
-}
-
-static void bytes_in(DWORD step) {
-    DWORD i;
-    for (i = 0; i < sizeof wide; i++) {
-        wide[i] = (unsigned char)(i * step);
-    }
 }
 
 void entry(void) {

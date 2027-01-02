@@ -118,13 +118,6 @@ static void start(const char *name) {
 static const GUID GIF = {0x1f8a5601, 0x7d4d, 0x4cbd, {0x9c, 0x82, 0x1b, 0xc8, 0xd4, 0xee, 0xb9, 0xa5}};
 static const DWORD COLORS[] = {0xff000000, 0xffff0000, 0xff00ff00, 0xff0000ff, 0xffffffff, 0x00123456, 0xff808080, 0x80abcdef};
 
-static void *palette_of(DWORD count) {
-    void *palette = NULL;
-    CALL1(wic, NEW_PALETTE_SLOT, &palette);
-    CALL2(palette, 4, COLORS, count);
-    return palette;
-}
-
 typedef unsigned short wchar_t;
 typedef struct { DWORD type; unsigned short vt, cf; DWORD hint; wchar_t *name; BYTE clsid[16]; } OPTION;
 IMPORT void WINAPI CoTaskMemFree(void *memory);
@@ -152,22 +145,11 @@ static void set(void *writer, const char *label, const WCHAR *name, unsigned sho
     called(label, CALL2(writer, 7, name, &v));
 }
 
-static void one_frame(void) {
-    GUID index8 = format_of_code(0x04);
-    CALL1(frame, F_PALETTE, palette_of(4));
-    CALL2(frame, F_SIZE, 2, 2);
-    CALL1(frame, F_FORMAT, &index8);
-    called(" pixels", CALL4(frame, 10, 2, 2, 4, wide));
-}
-
-static void vec(void *writer, const char *label, const WCHAR *name, const unsigned char *data, DWORD n) {
-    set(writer, label, name, 0x1011, n, (DWORD)data);
-}
-
-static void begin(const char *name, void **writer) {
-    plain(name);
-    called(" initialize", CALL1(frame, F_INITIALIZE, bag));
-    called(" get", CALL1(frame, 13, writer));
+static void *made_palette(const DWORD *colors, DWORD count) {
+    void *palette = NULL;
+    CALL1(wic, NEW_PALETTE_SLOT, &palette);
+    CALL2(palette, 4, colors, count);
+    return palette;
 }
 
 __attribute__((unused)) static void tells(void *writer) {
@@ -191,71 +173,68 @@ __attribute__((unused)) static void tells(void *writer) {
 }
 
 static unsigned char loop[] = {3, 1, 5, 0, 0};
-static unsigned char bad[] = {3, 7, 0, 0};
-static unsigned char netscape[] = "NETSCAPE2.0";
+
+static void one_frame2(void) {
+    GUID index8 = format_of_code(0x04);
+    CALL2(frame, F_SIZE, 2, 2);
+    CALL1(frame, F_FORMAT, &index8);
+    called(" pixels", CALL4(frame, 10, 2, 2, 4, wide));
+}
 
 void entry(void) {
-    void *writer = NULL;
+    static const DWORD CLEARED[] = {0xff000000, 0xffff0000, 0x00000000, 0xff0000ff};
+    void *writer = NULL, *cleared;
     DWORD i;
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     wic = factory();
     for (i = 0; i < 4; i++) {
         wide[i] = (unsigned char)i;
     }
-    begin("wrong-delay", &writer);
-    set(writer, " s", L"/grctlext/Delay", 19, 7, 0);
-    one_frame();
+    cleared = made_palette(CLEARED, 4);
+    plain("no-writer");
+    CALL1(frame, F_INITIALIZE, bag);
+    CALL1(frame, F_PALETTE, cleared);
+    one_frame2();
     finish();
-    begin("wrong-item", &writer);
-    set(writer, " s", L"/grctlext/Nothing", 18, 7, 0);
-    one_frame();
+    plain("writer-only");
+    CALL1(frame, F_INITIALIZE, bag);
+    CALL1(frame, F_PALETTE, cleared);
+    CALL1(frame, 13, &writer);
+    one_frame2();
     finish();
-    begin("wrong-comment", &writer);
-    set(writer, " s", L"/commentext/TextEntry", 18, 7, 0);
-    one_frame();
+    plain("writer-comment");
+    CALL1(frame, F_INITIALIZE, bag);
+    CALL1(frame, F_PALETTE, cleared);
+    CALL1(frame, 13, &writer);
+    set(writer, " c", L"/commentext/TextEntry", 30, (DWORD)"c", 0);
+    one_frame2();
     finish();
-    begin("item-comment", &writer);
-    set(writer, " s", L"/commentext/Nothing", 30, (DWORD)"c", 0);
-    one_frame();
-    finish();
-    begin("wrong-left", &writer);
-    set(writer, " s", L"/imgdesc/Left", 19, 7, 0);
-    one_frame();
-    finish();
-    begin("data-only", &writer);
-    vec(writer, " d", L"/appext/Data", loop, 5);
-    one_frame();
-    finish();
-    begin("name-only", &writer);
-    vec(writer, " a", L"/appext/Application", netscape, 11);
-    one_frame();
-    finish();
-    begin("short-name", &writer);
-    vec(writer, " a", L"/appext/Application", netscape, 10);
-    one_frame();
-    finish();
-    begin("short-name-data", &writer);
-    vec(writer, " a", L"/appext/Application", netscape, 10);
-    vec(writer, " d", L"/appext/Data", loop, 5);
-    one_frame();
-    finish();
-    begin("bad-data", &writer);
-    vec(writer, " a", L"/appext/Application", netscape, 11);
-    vec(writer, " d", L"/appext/Data", bad, 4);
-    one_frame();
-    finish();
-    begin("empty-data", &writer);
-    vec(writer, " a", L"/appext/Application", netscape, 11);
-    vec(writer, " d", L"/appext/Data", loop, 0);
-    one_frame();
-    finish();
-    begin("wrong-screen", &writer);
-    set(writer, " s", L"/logscrdesc/Width", 19, 7, 0);
-    one_frame();
-    finish();
-    begin("unknown", &writer);
+    plain("writer-unknown");
+    CALL1(frame, F_INITIALIZE, bag);
+    CALL1(frame, F_PALETTE, cleared);
+    CALL1(frame, 13, &writer);
     set(writer, " s", L"/nothing/Delay", 18, 7, 0);
-    one_frame();
+    one_frame2();
+    finish();
+    plain("writer-left");
+    CALL1(frame, F_INITIALIZE, bag);
+    CALL1(frame, F_PALETTE, cleared);
+    CALL1(frame, 13, &writer);
+    set(writer, " l", L"/imgdesc/Left", 18, 1, 0);
+    one_frame2();
+    finish();
+    plain("writer-null");
+    CALL1(frame, F_INITIALIZE, bag);
+    CALL1(frame, 13, &writer);
+    called(" novalue", CALL2(writer, 7, L"/grctlext/Delay", NULL));
+    one_frame2();
+    finish();
+    plain("global-comment");
+    CALL1(encoder, 12, &writer);
+    set(writer, " c", L"/commentext/TextEntry", 30, (DWORD)"c", 0);
+    CALL1(frame, F_INITIALIZE, bag);
+    CALL1(frame, F_PALETTE, cleared);
+    one_frame2();
     finish();
     RELEASE(wic);
     ExitProcess(42);

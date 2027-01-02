@@ -193,7 +193,7 @@ void entry(void) {
     turned(1, 0, 0);
     source_written(alpha, NULL);
     ending();
-    CALL5(source, 10, 0, 0x40590000, 0, 0x40690000);
+    CALL4(source, 10, 0, 0x40590000, 0, 0x40690000);
     turned(1, 0, 0);
     source_written(source, NULL);
     ending();

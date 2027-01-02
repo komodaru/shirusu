@@ -1,4 +1,4 @@
-/* GIF のエンコーダーの呼び出しの順、複数の絵、絵の設定の入れ物、解像度、透過色を持つ全体の表を測る。 */
+/* GIF の絵への WriteSource: 源の形式ごとの色の決め方と番号。 */
 #include "wicfile.h"
 
 IMPORT HRESULT WINAPI CreateStreamOnHGlobal(HANDLE memory, int delete_on_release, void **stream);
@@ -144,8 +144,14 @@ static void *made_palette(const DWORD *colors, DWORD count) {
 
 static unsigned char wide[8192];
 
+static const GUID WIDE_RGB[3] = {
+    {0xd98c6b95, 0x3efe, 0x47d6, {0xbb, 0x25, 0xeb, 0x17, 0x48, 0xab, 0x0c, 0xf1}},
+    {0xf5c7ad2d, 0x6a8d, 0x43dd, {0xa7, 0xa8, 0xa2, 0x99, 0x35, 0x26, 0x1a, 0xe9}},
+    {0x3cc4a650, 0xa527, 0x4d37, {0xa9, 0x16, 0x31, 0x42, 0xc7, 0xeb, 0xed, 0xba}},
+};
+
 static void *source_of(DWORD code, DWORD w, DWORD h, DWORD bits, void *palette) {
-    GUID format = format_of_code(code);
+    GUID format = code >= 0x100 ? WIDE_RGB[code - 0x100] : format_of_code(code);
     DWORD stride = (w * bits + 7) / 8;
     void *made = NULL;
     CALL7(wic, 20, w, h, &format, stride, stride * h, wide, &made);
@@ -205,9 +211,10 @@ static void frames_of(const char *name, void *global, const struct step *steps, 
 
 void entry(void) {
     static const DWORD CLEARED[] = {0xff000000, 0xffff0000, 0x00000000, 0xff0000ff};
+    static const DWORD HALF[] = {0xff000000, 0x7fff0000, 0x8000ff00, 0xff0000ff};
     static struct step s[3];
     static DWORD many[16];
-    void *four, *cleared, *sixteen;
+    void *four, *cleared, *sixteen, *half;
     DWORD i;
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     wic = factory();
@@ -216,24 +223,43 @@ void entry(void) {
     }
     sixteen = made_palette(many, 16);
     cleared = made_palette(CLEARED, 4);
+    half = made_palette(HALF, 4);
     four = palette_of(4);
 #define STEP(n, c, b, ww, hh, f, sp, lp, p) s[n].code = c; s[n].bits = b; s[n].w = ww; s[n].h = hh; s[n].fill = f; s[n].source_palette = sp; s[n].local = lp; s[n].pixels = p
-    STEP(0, 0x0c, 24, 4, 3, 91, NULL, four, 0);
-    STEP(1, 0, 8, 4, 3, 1, NULL, NULL, 1);
-    frames_of("local-source-then-pixels", NULL, s, 2);
-    STEP(0, 0x04, 8, 4, 3, 0x11, sixteen, NULL, 0);
-    STEP(1, 0, 8, 4, 3, 1, NULL, NULL, 1);
-    frames_of("index8-then-pixels", NULL, s, 2);
-    STEP(0, 0x04, 8, 4, 3, 0x11, sixteen, cleared, 0);
-    STEP(1, 0, 8, 4, 3, 1, NULL, NULL, 1);
-    frames_of("index8-local-then-pixels", NULL, s, 2);
-    STEP(0, 0, 8, 4, 3, 1, NULL, cleared, 1);
-    STEP(1, 0x0c, 24, 4, 3, 37, NULL, NULL, 0);
-    STEP(2, 0, 8, 4, 3, 1, NULL, NULL, 1);
-    frames_of("global-local-source-pixels", four, s, 3);
-    STEP(0, 0x04, 8, 4, 3, 0x11, sixteen, NULL, 0);
-    STEP(1, 0, 8, 4, 3, 1, NULL, NULL, 1);
-    frames_of("global-index8-pixels", four, s, 2);
+#define ONE(name, global, c, b, ww, hh, f, sp, lp) STEP(0, c, b, ww, hh, f, sp, lp, 0); frames_of(name, global, s, 1)
+    ONE("index1", NULL, 0x01, 1, 9, 3, 0x1b, sixteen, NULL);
+    ONE("index1-half", NULL, 0x01, 1, 9, 3, 0x1b, half, NULL);
+    ONE("index2", NULL, 0x02, 2, 9, 3, 0x1b, sixteen, NULL);
+    ONE("index4-half", NULL, 0x03, 4, 8, 3, 0x1b, half, NULL);
+    ONE("index4-local", NULL, 0x03, 4, 4, 4, 0x11, sixteen, four);
+    ONE("index4-global", four, 0x03, 4, 4, 4, 0x11, sixteen, NULL);
+    ONE("index8", NULL, 0x04, 8, 4, 4, 0x11, sixteen, NULL);
+    ONE("index8-local", NULL, 0x04, 8, 4, 4, 0x11, sixteen, four);
+    ONE("index8-global", four, 0x04, 8, 4, 4, 0x11, sixteen, NULL);
+    ONE("black", NULL, 0x05, 1, 9, 3, 1, NULL, NULL);
+    ONE("gray2", NULL, 0x06, 2, 9, 3, 0x1b, NULL, NULL);
+    ONE("gray4", NULL, 0x07, 4, 6, 4, 1, NULL, NULL);
+    ONE("gray8", NULL, 0x08, 8, 20, 14, 1, NULL, NULL);
+    ONE("bgr555", NULL, 0x09, 16, 6, 4, 37, NULL, NULL);
+    ONE("bgr565", NULL, 0x0a, 16, 6, 4, 37, NULL, NULL);
+    ONE("gray16", NULL, 0x0b, 16, 6, 4, 37, NULL, NULL);
+    ONE("bgr24", NULL, 0x0c, 24, 30, 20, 7, NULL, NULL);
+    ONE("bgr24-local", NULL, 0x0c, 24, 5, 3, 37, NULL, four);
+    ONE("rgb24", NULL, 0x0d, 24, 6, 4, 37, NULL, NULL);
+    ONE("bgr32", NULL, 0x0e, 32, 6, 4, 37, NULL, NULL);
+    ONE("bgra", NULL, 0x0f, 32, 6, 4, 37, NULL, NULL);
+    ONE("bgra-local", NULL, 0x0f, 32, 6, 4, 37, NULL, four);
+    ONE("bgra-cleared", NULL, 0x0f, 32, 6, 4, 37, NULL, cleared);
+    ONE("bgra-global", four, 0x0f, 32, 6, 4, 37, NULL, NULL);
+    ONE("pbgra", NULL, 0x10, 32, 6, 4, 37, NULL, NULL);
+    ONE("pbgra-local", NULL, 0x10, 32, 6, 4, 37, NULL, four);
+    ONE("rgb32", NULL, 0x100, 32, 6, 4, 37, NULL, NULL);
+    ONE("rgba32", NULL, 0x101, 32, 6, 4, 37, NULL, NULL);
+    ONE("rgba32-local", NULL, 0x101, 32, 6, 4, 37, NULL, four);
+    ONE("prgba32", NULL, 0x102, 32, 6, 4, 37, NULL, NULL);
+    ONE("rgb48", NULL, 0x15, 48, 6, 4, 37, NULL, NULL);
+    ONE("rgba64", NULL, 0x16, 64, 6, 4, 37, NULL, NULL);
+    ONE("rgba64-local", NULL, 0x16, 64, 6, 4, 37, NULL, four);
     RELEASE(wic);
     ExitProcess(42);
 }

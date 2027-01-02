@@ -158,25 +158,10 @@ static void segment(unsigned char marker, const void *data, DWORD size) {
     append(data, size);
 }
 
-/* Exif: little-endian, IFD0 に ImageDescription, Orientation, XResolution, ExifIFD, GPS。 */
-static const unsigned char EXIF_LE[] = {
-    'E', 'x', 'i', 'f', 0, 0, 'I', 'I', 42, 0, 8, 0, 0, 0,
-    4, 0,
-    0x0e, 1, 2, 0, 6, 0, 0, 0, 62, 0, 0, 0,
-    0x12, 1, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0,
-    0x1a, 1, 5, 0, 1, 0, 0, 0, 68, 0, 0, 0,
-    0x69, 0x87, 4, 0, 1, 0, 0, 0, 76, 0, 0, 0,
-    0, 0, 0, 0,
-    'h', 'e', 'l', 'l', 'o', 0,
-    72, 0, 0, 0, 1, 0, 0, 0,
-    1, 0, 0x03, 0x90, 2, 0, 4, 0, 0, 0, 'a', 'b', 'c', 0, 0, 0, 0, 0,
-};
-static const unsigned char EXIF_BE[] = {
-    'E', 'x', 'i', 'f', 0, 0, 'M', 'M', 0, 42, 0, 0, 0, 8,
-    0, 1,
-    1, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0,
-    0, 0, 0, 0,
-};
+static const unsigned char T_THUMB[] = {69,120,105,102,0,0,73,73,42,0,8,0,0,0,1,0,18,1,3,0,1,0,0,0,1,0,0,0,26,0,0,0,3,0,3,1,3,0,1,0,0,0,6,0,0,0,1,2,4,0,1,0,0,0,68,0,0,0,2,2,4,0,1,0,0,0,7,0,0,0,0,0,0,0,255,216,1,2,3,255,217};
+static const unsigned char T_TYPES[] = {69,120,105,102,0,0,73,73,42,0,8,0,0,0,12,0,15,1,2,0,3,0,0,0,97,98,99,0,49,1,2,0,8,0,0,0,158,0,0,0,59,1,7,0,6,0,0,0,166,0,0,0,60,1,6,0,1,0,0,0,254,0,0,0,61,1,8,0,2,0,0,0,254,255,2,0,62,1,9,0,1,0,0,0,254,255,255,255,63,1,10,0,1,0,0,0,172,0,0,0,64,1,11,0,1,0,0,0,0,0,192,63,65,1,12,0,1,0,0,0,180,0,0,0,66,1,1,0,3,0,0,0,1,2,3,0,67,1,4,0,2,0,0,0,188,0,0,0,37,136,4,0,1,0,0,0,196,0,0,0,0,0,0,0,110,111,116,101,114,109,33,33,1,2,3,4,5,6,1,0,0,0,2,0,0,0,0,0,0,0,0,0,4,64,5,0,0,0,6,0,0,0,2,0,0,0,1,0,4,0,0,0,2,3,0,0,2,0,5,0,3,0,0,0,226,0,0,0,0,0,0,0,35,0,0,0,1,0,0,0,40,0,0,0,1,0,0,0,0,0,0,0,1,0,0,0};
+static const unsigned char T_UNSORTED[] = {69,120,105,102,0,0,73,73,42,0,8,0,0,0,3,0,50,1,2,0,2,0,0,0,98,0,0,0,15,1,2,0,2,0,0,0,97,0,0,0,15,1,2,0,2,0,0,0,122,0,0,0,0,0,0,0};
+static const unsigned char T_PAD[] = {69,120,105,102,0,0,73,73,42,0,8,0,0,0,2,0,18,1,3,0,1,0,0,0,1,0,0,0,28,234,7,0,40,0,0,0,38,0,0,0,0,0,0,0,28,234,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0};
 static const char XMP[] = "http://ns.adobe.com/xap/1.0/\0<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description rdf:about=\"\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:format>image/jpeg</dc:format></rdf:Description></rdf:RDF></x:xmpmeta>";
 static const unsigned char UNKNOWN[] = {'a', 'b', 'c', 0, 1, 2};
 static const unsigned char IPTC[] = {'P', 'h', 'o', 't', 'o', 's', 'h', 'o', 'p', ' ', '3', '.', '0', 0,
@@ -205,11 +190,20 @@ static void source(const char *which) {
     DWORD at[2] = {0, 0};
     DWORD i;
     made_size = 0;
-    append(base, 20);
+    if (which[0] == 'J') {
+        append(base, 2);
+        segment(0xe0, "JFIF\0\1\2\1\1\x2c\1\x2c\0\0", 14);
+    } else {
+        append(base, 20);
+    }
     for (i = 0; which[i] != 0; i++) {
         switch (which[i]) {
-        case 'l': segment(0xe1, EXIF_LE, sizeof EXIF_LE); break;
-        case 'b': segment(0xe1, EXIF_BE, sizeof EXIF_BE); break;
+        case 't': segment(0xe1, T_THUMB, sizeof T_THUMB); break;
+        case 'y': segment(0xe1, T_TYPES, sizeof T_TYPES); break;
+        case 'n': segment(0xe1, T_UNSORTED, sizeof T_UNSORTED); break;
+        case 'a': segment(0xe1, T_PAD, sizeof T_PAD); break;
+        case 'j': segment(0xe0, "JFIF\0\1\2\1\1\x2c\1\x2c\0\0", 14); break;
+        case 'q': segment(0xe0, "JFXX\0\x10" "abc", 9); break;
         case 'c': segment(0xfe, "note", 5); break;
         case 'd': segment(0xfe, "two", 3); break;
         case 'x': segment(0xe1, XMP, sizeof XMP - 1); break;
@@ -275,6 +269,9 @@ static void plan(const char *name, const char *which, int mode) {
     if (block == NULL) {
         called(" qi", CALL2(frame, 0, &BLOCK_WRITER, &block));
     }
+    if (mode == 7) {
+        SetLastError(MARK);
+    }
     if (mode == 2) {
         CALL1(frame, 13, &writer);
         set(writer, " before", L"/app1/ifd/{ushort=315}", 30, (DWORD)"me", 0);
@@ -298,6 +295,10 @@ static void plan(const char *name, const char *which, int mode) {
         set(writer, " add", L"/app1/ifd/{ushort=315}", 30, (DWORD)"me", 0);
         set(writer, " com", L"/com/TextEntry", 30, (DWORD)"new", 0);
     }
+    if (mode == 7) {
+        double x = 72.0, y = 72.0;
+        called(" resolution", CALL4(frame, F_RESOLUTION, ((DWORD *)&x)[0], ((DWORD *)&x)[1], ((DWORD *)&y)[0], ((DWORD *)&y)[1]));
+    }
     if (mode != 5) {
         pixels();
     }
@@ -320,21 +321,14 @@ void entry(void) {
         wide[i] = (unsigned char)(i * 20);
     }
     encode_base();
-    plan("none", "", 0);
-    plan("le", "l", 0);
-    plan("be", "b", 0);
-    plan("com", "cd", 0);
-    plan("xmp", "x", 0);
-    plan("unknown", "u", 0);
-    plan("iptc", "p", 0);
-    plan("icc", "i", 0);
-    plan("all", "lxpiucd", 0);
-    plan("order", "cxl", 0);
-    plan("early", "b", 1);
-    plan("before", "b", 2);
-    plan("null", "b", 3);
-    plan("twice", "b", 4);
-    plan("late", "b", 5);
-    plan("over", "lc", 6);
+    plan("thumb", "t", 0);
+    plan("types", "y", 0);
+    plan("unsorted", "n", 0);
+    plan("pad", "a", 0);
+    plan("density", "J", 0);
+    plan("jfxx", "q", 0);
+    plan("density-res", "J", 7);
+    plan("two-exif", "nt", 0);
+    plan("no-app0-init", "c", 8);
     ExitProcess(42);
 }

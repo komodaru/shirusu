@@ -496,13 +496,12 @@ static void screen(const char *name, DWORD w, DWORD h, DWORD w2, DWORD h2, DWORD
 
 
 
+
 void entry(void) {
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     wic = factory();
-    frames("two-then-global-own", 2, 0, 5, 1, 0);
-    frames("two-then-none-global", 2, 0, 5, 0, 4);
-    frames("global-then-dropped", 2, 1, 0, 0, 4);
-    frames("global-own-dropped", 2, 1, 0, 3, 0);
+    frames("global-index-changed", 2, 5, 0, 0, 4);
+    frames("global-index-changed-own", 2, 5, 1, 1, 4);
     RELEASE(wic);
     ExitProcess(42);
 }

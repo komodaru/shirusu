@@ -28,7 +28,7 @@ IMPORT HRESULT WINAPI CreateStreamOnHGlobal(HANDLE memory, int delete_on_release
 
 static const GUID PNG = {0x1b7cfaf4, 0x713f, 0x473c, {0xbb, 0xcd, 0x61, 0x37, 0x42, 0x5f, 0xae, 0xaf}};
 
-static unsigned char target[1024];
+static unsigned char target[65536];
 static unsigned char pixels[256];
 static void *stream, *encoder, *frame, *bag;
 

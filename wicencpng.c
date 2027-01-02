@@ -58,8 +58,6 @@ static const GUID OTHERS[] = {
     {0x58ad26c2, 0xc623, 0x4d9d, {0xb3, 0x20, 0x38, 0x7e, 0x49, 0xf8, 0xc4, 0x42}}};
 
 static unsigned char target[4096];
-static unsigned char wide[1048576];
-static unsigned char noise[600 * 400];
 static unsigned char pixels[256];
 static void *stream, *encoder, *frame, *bag;
 

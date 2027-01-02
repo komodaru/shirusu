@@ -192,6 +192,10 @@ static void seen(const wchar_t *name) {
     line("  vt", value.vt);
     if (value.vt != 0) {
         got = (ARRAY *)value.value;
+        line("  pointer", got != 0);
+        if (got == 0) {
+            return;
+        }
         line("  dims", got->dims);
         line("  features", got->features);
         line("  element", got->element);
@@ -259,9 +263,6 @@ static void kept(DWORD change) {
 void entry(void) {
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     wic = factory();
-    kept(0);
-    kept(1);
-    kept(2);
     kept(3);
     kept(4);
     ExitProcess(42);

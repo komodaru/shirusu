@@ -232,42 +232,65 @@ static void dc(DWORD total, DWORD first, DWORD top) {
     }
 }
 
-void entry(void) {
-    int i;
-    out = GetStdHandle(STD_OUTPUT_HANDLE);
-    wic = factory();
-    for (i = 0; i < 130; i++) {
-        tv[i] = i + 1;
+static void bad(DWORD lines, DWORD slot) {
+    static ARRAY array;
+    OPTION options[1] = {{0}};
+    VAR written[1] = {{0}};
+    GUID format = format_of_code(0x0c);
+    DWORD i;
+    for (i = 0; i < sizeof target; i++) {
+        target[i] = 0;
     }
-    tv[0] = 0;
-    tv[1] = 300;
-    tv[2] = -1;
-    tv[3] = 70000;
-    tv[4] = 40000;
-    tabled(L"Luminance", 0x2003, 4, tv, 64, 0.9f, 0x0c, 0);
-    tabled(L"Luminance", 0x2003, 4, tv, 64, 0.5f, 0x0c, 0);
-    dc(12, 0, 0);
-    tabled(L"JpegLumaDcHuffmanTable", 0x2011, 1, hv, 24, -1, 0x0c, 0);
-    tabled(L"JpegLumaDcHuffmanTable", 0x2011, 1, hv, 23, -1, 0x0c, 0);
-    dc(12, 3, 0);
-    tabled(L"JpegLumaDcHuffmanTable", 0x2011, 1, hv, 24, -1, 0x0c, 0);
-    dc(12, 2, 0);
-    tabled(L"JpegLumaDcHuffmanTable", 0x2011, 1, hv, 24, -1, 0x0c, 0);
-    dc(12, 0, 16);
-    tabled(L"JpegLumaDcHuffmanTable", 0x2011, 1, hv, 24, -1, 0x0c, 0);
-    dc(12, 0, 200);
-    tabled(L"JpegChromaDcHuffmanTable", 0x2011, 1, hv, 24, -1, 0x08, 0);
-    dc(12, 1, 0);
-    tabled(L"JpegLumaDcHuffmanTable", 0x2011, 1, hv, 24, -1, 0x0c, 0);
-    filled(16, ac_counts, 162);
-    tabled(L"JpegLumaAcHuffmanTable", 0x2011, 1, hv, 177, -1, 0x0c, 0);
-    hv[15] = 0x7e;
-    tabled(L"JpegLumaAcHuffmanTable", 0x2011, 1, hv, 178, -1, 0x0c, 0);
-    hv[15] = 0x10;
-    tabled(L"JpegLumaAcHuffmanTable", 0x2011, 1, hv, 178, -1, 0x0c, 0);
+    array.dims = 1;
+    array.element = 1;
+    array.data = hv;
+    array.count = 24;
+    options[0].name = L"JpegLumaDcHuffmanTable";
+    written[0].vt = 0x2011;
+    written[0].value = (DWORD)&array;
+    line("table", lines);
+    line(" count", slot);
+    line(" code", 0x0c);
+    opening(&JPEG_C);
+    CALL3(boxed, 4, 1, options, written);
+    CALL1(picture, F_INITIALIZE, boxed);
+    CALL2(picture, F_SIZE, 16, 32);
+    CALL1(picture, F_FORMAT, &format);
+    SetLastError(MARK);
+    called(" first", CALL4(picture, F_PIXELS, lines, 48, 48 * lines, img));
+    called(" again", CALL4(picture, F_PIXELS, lines, 48, 48 * lines, img));
+    called(" frame", CALL0(picture, F_COMMIT));
+    called(" encoder", CALL0(made, 11));
+    line(" length", where());
+    bytes(" file", target, where() < 4096 ? where() : 0);
+    shutting();
+}
+
+static void full(DWORD one, DWORD two, DWORD values) {
+    DWORD i;
     for (i = 0; i < 300; i++) {
         hv[i] = 0;
     }
-    tabled(L"JpegLumaAcHuffmanTable", 0x2011, 1, hv, 178, -1, 0x0c, 0);
+    hv[0] = (unsigned char)one;
+    hv[1] = (unsigned char)two;
+    for (i = 0; i < values; i++) {
+        hv[12 + i] = (unsigned char)i;
+    }
+}
+
+void entry(void) {
+    out = GetStdHandle(STD_OUTPUT_HANDLE);
+    wic = factory();
+    full(1, 2, 3);
+    bad(4, 0);
+    full(0, 4, 4);
+    bad(4, 0);
+    full(1, 1, 2);
+    bad(4, 0);
+    full(2, 0, 2);
+    bad(32, 0);
+    full(0, 0, 0);
+    bad(4, 0);
+    bad(16, 0);
     ExitProcess(42);
 }

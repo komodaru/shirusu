@@ -418,77 +418,41 @@ static void sized_pair(const char *name, DWORD w, DWORD h, DWORD w2, DWORD h2) {
 }
 
 
-static void next_frame(void) {
-    void *second = NULL, *second_bag = NULL;
-    called(" next", CALL2(encoder, ENC_FRAME, &second, &second_bag));
-    RELEASE(frame);
-    RELEASE(bag);
-    frame = second;
-    bag = second_bag;
-}
-
-static void after_commit(void) {
-    plain("after-commit");
-    fill_pixels(4);
-    set_up(3, 2, 4);
-    lines(3, 2);
-    called(" framecommit", CALL0(frame, F_COMMIT));
-    called(" commit", CALL0(encoder, ENC_COMMIT));
-    next_frame();
-    set_up(3, 2, 4);
-    lines(3, 2);
-    called(" framecommit", CALL0(frame, F_COMMIT));
-    called(" commit", CALL0(encoder, ENC_COMMIT));
-    next_frame();
-    file();
-    closed();
-}
-
-/* 全体の色の表を、見出しを書いた後に替える。second は 2 枚目の局所の表 (0 は無し)。 */
-static void changed_global(const char *name, DWORD first_global, DWORD changed, DWORD second) {
-    void *four = palette_of(4), *other = palette_of(changed);
+static void compared(const char *name, const DWORD *global, DWORD global_count, const DWORD *local, DWORD local_count) {
+    void *a = made_palette(global, global_count), *b = made_palette(local, local_count);
     plain(name);
     fill_pixels(2);
-    if (first_global) {
-        called(" global", CALL1(encoder, ENC_PALETTE, four));
-    }
-    set_up(3, 2, first_global ? 0 : 4);
-    lines(3, 2);
-    called(" framecommit", CALL0(frame, F_COMMIT));
-    if (changed) {
-        called(" global-later", CALL1(encoder, ENC_PALETTE, other));
-    }
-    next_frame();
-    set_up(3, 2, second);
+    called(" global", CALL1(encoder, ENC_PALETTE, a));
+    set_up(3, 2, 0);
+    called(" palette", CALL1(frame, F_PALETTE, b));
     lines(3, 2);
     finish();
-    RELEASE(four);
-    RELEASE(other);
-}
-
-static void resolutions(void) {
-    static const DWORD HIGH[] = {0x00000000, 0xc0240000, 0x3ff00000, 0x7ff00000, 0x7ff80000, 0x41f00000};
-    DWORD i;
-    plain("dpi-odd");
-    set_up(3, 2, 4);
-    for (i = 0; i < 6; i++) {
-        line("high", HIGH[i]);
-        called(" resolution", CALL4(frame, F_RESOLUTION, 0, HIGH[i], 0, HIGH[i]));
-    }
-    closed();
+    RELEASE(a);
+    RELEASE(b);
 }
 
 void entry(void) {
+    static const DWORD BASE[] = {0xff000000, 0xffff0000, 0xff00ff00, 0xff000000};
+    static const DWORD ALPHA[] = {0xff000000, 0x80ff0000, 0xff00ff00, 0xff000000};
+    static const DWORD CLEAR[] = {0xff000000, 0x00ff0000, 0xff00ff00, 0xff000000};
+    static const DWORD ZERO[] = {0xff000000, 0xffff0000, 0xff00ff00, 0x00000000};
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     wic = factory();
-    after_commit();
-    changed_global("later-none", 0, 0, 0);
-    changed_global("later-global", 0, 3, 0);
-    changed_global("later-global-local", 0, 3, 4);
-    changed_global("replaced", 1, 5, 0);
-    changed_global("replaced-local", 1, 5, 4);
-    changed_global("replaced-same", 1, 5, 5);
-    resolutions();
+    compared("alpha", BASE, 4, ALPHA, 4);
+    compared("clear-local", BASE, 4, CLEAR, 4);
+    compared("clear-global-only", CLEAR, 4, BASE, 4);
+    compared("shorter", BASE, 4, BASE, 3);
+    compared("longer", BASE, 3, BASE, 4);
+    compared("padded", ZERO, 4, ZERO, 3);
+    plain("dpi-one-side");
+    set_up(3, 2, 4);
+    called(" x-zero", CALL4(frame, F_RESOLUTION, 0, 0, 0, 0x40580000));
+    called(" y-zero", CALL4(frame, F_RESOLUTION, 0, 0x40580000, 0, 0));
+    called(" y-minus-zero", CALL4(frame, F_RESOLUTION, 0, 0x40580000, 0, 0x80000000));
+    called(" tiny", CALL4(frame, F_RESOLUTION, 1, 0, 1, 0));
+    lines(3, 1);
+    called(" written", CALL4(frame, F_RESOLUTION, 0, 0x40580000, 0, 0x40580000));
+    closed();
     RELEASE(wic);
     ExitProcess(42);
 }

@@ -1,4 +1,4 @@
-/* エンコーダーの絵の設定の IPropertyBag2: 並ぶ性質、読み書き、Initialize の答えと、設定どおりに書き出すファイル。 */
+/* CMYK の JPEG の書き出し (Adobe の YCCK)。 */
 #include "wicfile.h"
 
 IMPORT HRESULT WINAPI CreateStreamOnHGlobal(HANDLE memory, int delete_on_release, void **stream);
@@ -120,45 +120,6 @@ static DWORD where(void) {
     return at[0];
 }
 
-static unsigned char big[1 << 20];
-
-static void large(DWORD w, DWORD h, DWORD step) {
-    GUID format = format_of_code(0x0c);
-    OPTION option = {0};
-    VAR value = {11, 0, 0, 0, 0xffff, 0};
-    DWORD stride = w * 3, i, y, seed = 1;
-    option.name = L"InterlaceOption";
-    line("large", (w << 16) | h);
-    line(" step", step);
-    for (i = 0; i < stride * h; i++) {
-        seed = seed * 1103515245u + 12345u;
-        img[i] = (unsigned char)(seed >> 16);
-    }
-    CALL1(wic, NEW_STREAM, &backing);
-    CALL2(backing, STREAM_FROM_MEMORY, big, sizeof big);
-    CALL3(wic, 8, &PNG_C, NULL, &made);
-    CALL2(made, 3, backing, 2);
-    CALL2(made, 10, &picture, &boxed);
-    CALL3(boxed, 4, 1, &option, &value);
-    CALL1(picture, F_INITIALIZE, boxed);
-    CALL2(picture, F_SIZE, w, h);
-    CALL1(picture, F_FORMAT, &format);
-    for (y = 0; y < h; y += step) {
-        DWORD lines = h - y < step ? h - y : step;
-        CALL4(picture, F_PIXELS, lines, stride, stride * lines, img + y * stride);
-        line(" pixels", where());
-    }
-    CALL0(picture, F_COMMIT);
-    line(" framecommit", where());
-    CALL0(made, 11);
-    line(" commit", where());
-    for (i = 0, seed = 0; i < where(); i++) {
-        seed = seed * 31u + big[i];
-    }
-    line(" checksum", seed);
-    shutting();
-}
-
 static DWORD bare, dense;
 static void cmyk(DWORD w, DWORD h, DWORD pattern, DWORD sampling, float quality, DWORD code) {
     GUID format = format_of_code(code);
@@ -217,17 +178,56 @@ static void cmyk(DWORD w, DWORD h, DWORD pattern, DWORD sampling, float quality,
     shutting();
 }
 
+static const GUID *cmyk_format(void) {
+    static GUID format;
+    format = format_of_code(0x1c);
+    return &format;
+}
+
+/* CMYK の絵を源にした WriteSource と、その 90 度の回転。 */
+static void sourced(DWORD w, DWORD h, DWORD turn) {
+    void *bitmap = NULL;
+    GUID format = *cmyk_format();
+    OPTION options[1] = {{0}};
+    VAR values[1] = {{0}};
+    DWORD stride = w * 4, i, seed = 1;
+    for (i = 0; i < sizeof target; i++) {
+        target[i] = 0;
+    }
+    for (i = 0; i < stride * h; i++) {
+        seed = seed * 1103515245u + 12345u;
+        img[i] = (unsigned char)(seed >> 16);
+    }
+    line("sourced", (w << 16) | h);
+    line(" turn", turn);
+    called(" bitmap", CALL7(wic, 20, w, h, &format, stride, stride * h, img, &bitmap));
+    opening(&JPEG_C);
+    options[0].name = L"BitmapTransform";
+    values[0].vt = 17;
+    values[0].value = turn;
+    CALL3(boxed, 4, 1, options, values);
+    CALL1(picture, F_INITIALIZE, boxed);
+    CALL1(picture, F_FORMAT, &format);
+    called(" source", CALL2(picture, 11, bitmap, NULL));
+    called(" frame", CALL0(picture, F_COMMIT));
+    CALL0(made, 11);
+    line(" length", where());
+    bytes(" file", target, where() < 4096 ? where() : 0);
+    shutting();
+    CALL0(bitmap, 2);
+}
+
 void entry(void) {
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     wic = factory();
-    cmyk(1, 1, 2, 0, -1, 0x1c);
-    cmyk(17, 9, 2, 0, -1, 0x1c);
-    cmyk(33, 24, 2, 0, -1, 0x1c);
-    cmyk(8, 40, 1, 0, -1, 0x1c);
+    cmyk(8, 8, 0, 0, -1, 0x1c);
+    cmyk(16, 16, 1, 0, -1, 0x1c);
+    cmyk(13, 9, 2, 3, -1, 0x1c);
+    cmyk(17, 9, 2, 0, 0.5f, 0x1c);
     bare = 1;
-    cmyk(8, 8, 2, 0, -1, 0x1c);
-    bare = 0;
     dense = 1;
     cmyk(8, 8, 2, 0, -1, 0x1c);
+    sourced(9, 5, 4);
+    sourced(9, 5, 1);
     ExitProcess(42);
 }

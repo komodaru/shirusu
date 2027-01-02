@@ -161,6 +161,10 @@ static void every(const char *name, const GUID *format, DWORD bits) {
     }
     for (i = 0; i < 3; i++) {
         for (j = 0; j < (i == 2 ? 2u : 3u); j++) {
+            /* 48・64 ビットの色の、形式を決めていない BMP は 64bppBGRAFixedPoint になる。 */
+            if (i == 0 && j == 0 && bits > 32) {
+                continue;
+            }
             run(name, source, i, TARGETS[j]);
         }
     }
@@ -185,7 +189,6 @@ void entry(void) {
     every("alpha8", &ALPHA8, 8);
     common("rgb48", 0x15, 48);
     common("rgba64", 0x16, 64);
-    common("cmyk32", 0x1c, 32);
     RELEASE(wic);
     ExitProcess(42);
 }

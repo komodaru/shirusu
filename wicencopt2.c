@@ -334,98 +334,109 @@ static DWORD bits(float f) {
     return u.d;
 }
 
-static void sequences(void) {
-    OPTION two[2] = {{0}, {0}};
-    VAR values[2] = {{0}, {0}};
-    void *other_picture, *other_box;
-    two[0].name = (wchar_t *)L"ImageQuality";
-    values[0].vt = 4;
-    values[0].value = bits(0.5f);
-    two[1].name = (wchar_t *)L"NoSuchOption";
-    values[1].vt = 3;
-    put("partial\r\n");
-    opening(&JPEG_C);
-    called(" write", CALL3(boxed, 4, 2, two, values));
-    read_one(L"ImageQuality");
-    two[1] = two[0];
-    values[1] = values[0];
-    two[0].name = (wchar_t *)L"NoSuchOption";
-    values[0].vt = 3;
-    values[1].value = bits(0.25f);
-    called(" write", CALL3(boxed, 4, 2, two, values));
-    read_one(L"ImageQuality");
-    values[1].value = bits(2.0f);
-    called(" write-out-of-range", CALL3(boxed, 4, 1, &two[1], &values[1]));
-    read_one(L"ImageQuality");
-    called(" initialize", CALL1(picture, F_INITIALIZE, boxed));
-    called(" initialize-again", CALL1(picture, F_INITIALIZE, boxed));
-    values[1].value = bits(0.75f);
-    called(" write-after", CALL3(boxed, 4, 1, &two[1], &values[1]));
-    read_one(L"ImageQuality");
-    called(" write-none", CALL3(boxed, 4, 0, NULL, NULL));
-    called(" initialize-again", CALL1(picture, F_INITIALIZE, boxed));
-    body_of(0x0c);
-    emitted();
-    bytes(" dqt", target + marker(0xdb), 71);
-    shutting();
-    put("null-bag\r\n");
-    opening(&JPEG_C);
-    CALL3(boxed, 4, 1, &two[1], &values[1]);
-    SetLastError(MARK);
-    called(" initialize", CALL1(picture, F_INITIALIZE, NULL));
-    body_of(0x0c);
-    emitted();
-    bytes(" dqt", target + marker(0xdb), 71);
-    shutting();
-    put("other-bag\r\n");
-    opening(&PNG_C);
-    CALL3(wic, 8, &JPEG_C, NULL, &other_picture);
-    {
-        void *encoder2 = other_picture, *memory = NULL;
-        CALL1(wic, NEW_STREAM, &memory);
-        CALL2(memory, STREAM_FROM_MEMORY, target + 2048, 1024);
-        CALL2(encoder2, 3, memory, 2);
-        CALL2(encoder2, 10, &other_picture, &other_box);
-        SetLastError(MARK);
-        called(" initialize", CALL1(picture, F_INITIALIZE, other_box));
-        called(" initialize-jpeg", CALL1(other_picture, F_INITIALIZE, boxed));
+static void whole(const char *label) {
+    DWORD at[2] = {0, 0};
+    CALL4(backing, STREAM_SEEK, 0, 0, 1, at);
+    bytes(label, target, at[0] < 4096 ? at[0] : 0);
+}
+
+static void option_of(const wchar_t *name, unsigned short vt, DWORD value) {
+    OPTION option = {0};
+    VAR var = {0, 0, 0, 0, 0, 0};
+    option.name = (wchar_t *)name;
+    var.vt = vt;
+    var.value = value;
+    CALL3(boxed, 4, 1, &option, &var);
+}
+
+static void direct(const char *title, const GUID *container, const wchar_t *name, unsigned short vt, DWORD value, DWORD code, DWORD bpp, DWORD w, DWORD h) {
+    GUID format = format_of_code(code);
+    DWORD i, stride = w * bpp / 8;
+    put(title);
+    put("\r\n");
+    line(" value", value);
+    for (i = 0; i < 4096; i++) {
+        target[i] = 0;
     }
+    for (i = 0; i < sizeof img; i++) {
+        img[i] = (unsigned char)(i * 37 + (i >> 3));
+    }
+    opening(container);
+    if (name != NULL) {
+        option_of(name, vt, value);
+    }
+    called(" initialize", CALL1(picture, F_INITIALIZE, boxed));
+    CALL2(picture, F_SIZE, w, h);
+    CALL1(picture, F_FORMAT, &format);
+    called(" pixels", CALL4(picture, F_PIXELS, h, stride, stride * h, img));
+    CALL0(picture, F_COMMIT);
+    called(" commit", CALL0(made, 11));
+    whole(" file");
+    shutting();
+}
+
+static void sourced(const char *title, const GUID *container, const wchar_t *name, unsigned short vt, DWORD value, DWORD w, DWORD h) {
+    void *source = NULL;
+    GUID format = format_of_code(0x0c);
+    DWORD i;
+    put(title);
+    put("\r\n");
+    line(" value", value);
+    for (i = 0; i < 4096; i++) {
+        target[i] = 0;
+    }
+    for (i = 0; i < sizeof img; i++) {
+        img[i] = (unsigned char)(i * 37 + (i >> 3));
+    }
+    called(" bitmap", CALL7(wic, 20, w, h, &format, w * 3, w * 3 * h, img, &source));
+    opening(container);
+    if (name != NULL) {
+        option_of(name, vt, value);
+    }
+    CALL1(picture, F_INITIALIZE, boxed);
+    SetLastError(MARK);
+    called(" source", CALL2(picture, 11, source, NULL));
+    CALL0(picture, F_COMMIT);
+    CALL0(made, 11);
+    whole(" file");
+    shutting();
+    RELEASE(source);
+}
+
+static void foreign_bags(void) {
+    void *second = NULL, *memory = NULL, *frame2 = NULL, *bag2 = NULL;
+    put("bags\r\n");
+    opening(&JPEG_C);
+    CALL3(wic, 8, &JPEG_C, NULL, &second);
+    CALL1(wic, NEW_STREAM, &memory);
+    CALL2(memory, STREAM_FROM_MEMORY, target + 2048, 1024);
+    CALL2(second, 3, memory, 2);
+    CALL2(second, 10, &frame2, &bag2);
+    SetLastError(MARK);
+    called(" same-kind", CALL1(picture, F_INITIALIZE, bag2));
+    called(" foreign-object", CALL1(frame2, F_INITIALIZE, second));
+    called(" own", CALL1(frame2, F_INITIALIZE, boxed));
     shutting();
 }
 
 void entry(void) {
-    static const float q[] = {0.004f, 0.005f, 0.006f, 0.015f, 0.025f, 0.125f, 0.494f, 0.495f, 0.505f, 0.555f, 0.745f, 0.894999f, 0.895f, 0.905f, 0.994f, 0.995f, 0.999f, 1.0000001f, -0.0f, -0.001f, 1.001f};
     DWORD i;
+    static const DWORD transforms[] = {0, 1, 2, 4, 8, 16, 3, 5};
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     wic = factory();
-    listing("jpeg", &JPEG_C);
-    listing("png", &PNG_C);
-    listing("bmp", &BMP_C);
-    for (i = 0; i < sizeof q / sizeof *q; i++) {
-        write_one(&JPEG_C, L"ImageQuality", 4, bits(q[i]), 0, 0x0c);
+    foreign_bags();
+    for (i = 0; i < 8; i++) {
+        direct("jpeg-transform", &JPEG_C, L"BitmapTransform", 17, transforms[i], 0x0c, 24, 16, 8);
+        sourced("jpeg-transform-source", &JPEG_C, L"BitmapTransform", 17, transforms[i], 16, 8);
     }
-    write_one(&JPEG_C, L"ImageQuality", 4, 0x7fc00000, 0, 0x0c);
-    write_one(&JPEG_C, L"ImageQuality", 5, 0, 0x3fe00000, 0x0c);
-    write_one(&JPEG_C, L"ImageQuality", 3, 1, 0, 0x0c);
-    write_one(&JPEG_C, L"ImageQuality", 0, 0, 0, 0x0c);
-    for (i = 0; i <= 8; i++) {
-        write_one(&JPEG_C, L"BitmapTransform", 17, i, 0, 0x0c);
+    for (i = 0; i <= 6; i++) {
+        direct("png-filter", &PNG_C, L"FilterOption", 17, i, 0x0c, 24, 5, 3);
     }
-    write_one(&JPEG_C, L"BitmapTransform", 17, 16, 0, 0x0c);
-    write_one(&JPEG_C, L"BitmapTransform", 3, 1, 0, 0x0c);
-    write_one(&JPEG_C, L"JpegYCrCbSubsampling", 3, 1, 0, 0x0c);
-    write_one(&JPEG_C, L"JpegYCrCbSubsampling", 17, 4, 0, 0x0c);
-    write_one(&JPEG_C, L"JpegYCrCbSubsampling", 17, 255, 0, 0x0c);
-    write_one(&JPEG_C, L"SuppressApp0", 11, 0, 0, 0x0c);
-    write_one(&JPEG_C, L"SuppressApp0", 11, 1, 0, 0x0c);
-    write_one(&JPEG_C, L"SuppressApp0", 3, 1, 0, 0x0c);
-    write_one(&PNG_C, L"InterlaceOption", 11, 0xffff, 0, 0x0c);
-    write_one(&PNG_C, L"InterlaceOption", 11, 0, 0, 0x0c);
-    for (i = 0; i <= 7; i++) {
-        write_one(&PNG_C, L"FilterOption", 17, i, 0, 0x0c);
-    }
-    write_one(&BMP_C, L"EnableV5Header32bppBGRA", 11, 0xffff, 0, 0x0f);
-    write_one(&BMP_C, L"EnableV5Header32bppBGRA", 11, 0xffff, 0, 0x0c);
-    sequences();
+    direct("png-interlace", &PNG_C, L"InterlaceOption", 11, 0xffff, 0x0c, 24, 5, 3);
+    direct("png-interlace-big", &PNG_C, L"InterlaceOption", 11, 0xffff, 0x08, 8, 11, 11);
+    sourced("png-interlace-source", &PNG_C, L"InterlaceOption", 11, 0xffff, 5, 3);
+    direct("bmp-v4", &BMP_C, NULL, 0, 0, 0x0f, 32, 3, 2);
+    direct("bmp-v5", &BMP_C, L"EnableV5Header32bppBGRA", 11, 0xffff, 0x0f, 32, 3, 2);
+    direct("bmp-v5-24", &BMP_C, L"EnableV5Header32bppBGRA", 11, 0xffff, 0x0c, 24, 4, 2);
     ExitProcess(42);
 }

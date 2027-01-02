@@ -1,4 +1,4 @@
-/* エンコーダーの絵の設定の IPropertyBag2: 並ぶ性質、読み書き、Initialize の答えと、設定どおりに書き出すファイル。 */
+/* JPEG の量子化の表とハフマン表の指定。 */
 #include "wicfile.h"
 
 IMPORT HRESULT WINAPI CreateStreamOnHGlobal(HANDLE memory, int delete_on_release, void **stream);
@@ -66,8 +66,6 @@ typedef struct { unsigned short vt, r1, r2, r3; DWORD value, high; } VAR;
 IMPORT void WINAPI CoTaskMemFree(void *memory);
 
 static const GUID JPEG_C = {0x19e4a5aa, 0x5662, 0x4fc5, {0xa0, 0xc0, 0x17, 0x58, 0x02, 0x8e, 0x10, 0x57}};
-static const GUID PNG_C = {0x1b7cfaf4, 0x713f, 0x473c, {0xbb, 0xcd, 0x61, 0x37, 0x42, 0x5f, 0xae, 0xaf}};
-static const GUID BMP_C = {0x0af1d87e, 0xfcfe, 0x4188, {0xbd, 0xeb, 0xa7, 0x90, 0x64, 0x71, 0xcb, 0xe3}};
 
 static void *made, *boxed, *picture, *backing;
 
@@ -85,33 +83,6 @@ static void shutting(void) {
     RELEASE(picture);
     RELEASE(made);
     RELEASE(backing);
-}
-
-static void put_name(const wchar_t *name) {
-    DWORD j;
-    for (j = 0; name[j]; j++) {
-        char c[2] = {(char)name[j], 0};
-        put(c);
-    }
-}
-
-static void shown(const VAR *value) {
-    line("  vt", value->vt);
-    line("  value", value->value);
-    line("  high", value->high);
-}
-
-static void read_one(const wchar_t *name) {
-    OPTION option = {0};
-    VAR value = {0, 0x1111, 0x2222, 0x3333, 0x44444444u, 0x55555555u};
-    HRESULT errors = 0x66666666;
-    option.name = (wchar_t *)name;
-    put("read ");
-    put_name(name);
-    put("\r\n");
-    called(" hr", CALL5(boxed, 3, 1, &option, NULL, &value, &errors));
-    line("  errors", errors);
-    shown(&value);
 }
 
 static DWORD where(void) {
@@ -208,59 +179,79 @@ static void filled(DWORD counted, const unsigned char *counts, DWORD values) {
     }
 }
 
-static void dc(DWORD total, DWORD first, DWORD top) {
-    DWORD i;
-    for (i = 0; i < 300; i++) {
-        hv[i] = 0;
-    }
-    hv[0] = (unsigned char)first;
-    for (i = 1; i < 16 && total; i++) {
-        DWORD n = i < 4 ? 2 : 1;
-        if (n > total) {
-            n = total;
+static void seen(const wchar_t *name) {
+    OPTION asked = {0};
+    VAR value = {0};
+    HRESULT error = 0;
+    ARRAY *got;
+    asked.name = name;
+    called(" read", CALL5(boxed, 3, 1, &asked, NULL, &value, &error));
+    line("  vt", value.vt);
+    if (value.vt != 0) {
+        got = (ARRAY *)value.value;
+        line("  pointer", got != 0);
+        if (got == 0) {
+            return;
         }
-        if (i < 12) {
-            hv[i] = (unsigned char)n;
-        }
-        total -= n;
-    }
-    for (i = 0; i < 12; i++) {
-        hv[12 + i] = (unsigned char)i;
-    }
-    if (top) {
-        hv[23] = (unsigned char)top;
+        line("  dims", got->dims);
+        line("  features", got->features);
+        line("  element", got->element);
+        line("  locks", got->locks);
+        line("  count", got->count);
+        line("  lower", got->lower);
+        line("  same", got == 0 ? 2 : got->data == (void *)tv);
+        line("  first", ((DWORD *)got->data)[0]);
     }
 }
 
-static void bad(DWORD lines, DWORD slot) {
+static void kept(DWORD change) {
     static ARRAY array;
     OPTION options[1] = {{0}};
     VAR written[1] = {{0}};
     GUID format = format_of_code(0x0c);
     DWORD i;
+    for (i = 0; i < 64; i++) {
+        tv[i] = i + 1;
+    }
+    array.dims = 1;
+    array.element = 4;
+    array.data = tv;
+    array.count = 64;
+    options[0].name = L"Luminance";
+    written[0].vt = 0x2003;
+    written[0].value = (DWORD)&array;
     for (i = 0; i < sizeof target; i++) {
         target[i] = 0;
     }
-    array.dims = 1;
-    array.element = 1;
-    array.data = hv;
-    array.count = 24;
-    options[0].name = L"JpegLumaDcHuffmanTable";
-    written[0].vt = 0x2011;
-    written[0].value = (DWORD)&array;
-    line("table", lines);
-    line(" count", slot);
+    line("table", change);
+    line(" count", 0);
     line(" code", 0x0c);
     opening(&JPEG_C);
-    CALL3(boxed, 4, 1, options, written);
-    CALL1(picture, F_INITIALIZE, boxed);
-    CALL2(picture, F_SIZE, 16, 32);
-    CALL1(picture, F_FORMAT, &format);
     SetLastError(MARK);
-    called(" first", CALL4(picture, F_PIXELS, lines, 48, 48 * lines, img));
-    called(" again", CALL4(picture, F_PIXELS, lines, 48, 48 * lines, img));
+    called(" write", CALL3(boxed, 4, 1, options, written));
+    if (change == 1) {
+        tv[0] = 200;
+        array.count = 3;
+    }
+    if (change == 2) {
+        written[0].vt = 0;
+        written[0].value = 0;
+        called(" clear", CALL3(boxed, 4, 1, options, written));
+    }
+    if (change == 3) {
+        written[0].value = 0;
+        called(" null", CALL3(boxed, 4, 1, options, written));
+    }
+    seen(L"Luminance");
+    called(" init", CALL1(picture, F_INITIALIZE, boxed));
+    if (change == 4) {
+        tv[0] = 200;
+    }
+    CALL2(picture, F_SIZE, 8, 8);
+    CALL1(picture, F_FORMAT, &format);
+    called(" pixels", CALL4(picture, F_PIXELS, 8, 24, 192, img));
     called(" frame", CALL0(picture, F_COMMIT));
-    called(" encoder", CALL0(made, 11));
+    CALL0(made, 11);
     line(" length", where());
     bytes(" file", target, where() < 4096 ? where() : 0);
     shutting();
@@ -278,19 +269,34 @@ static void full(DWORD one, DWORD two, DWORD values) {
     }
 }
 
+/* 値の足りない表の絵を WriteSource で書く。 */
 void entry(void) {
+    int i;
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     wic = factory();
-    full(1, 2, 3);
-    bad(4, 0);
-    full(0, 4, 4);
-    bad(4, 0);
-    full(1, 1, 2);
-    bad(4, 0);
-    full(2, 0, 2);
-    bad(32, 0);
-    full(0, 0, 0);
-    bad(4, 0);
-    bad(16, 0);
+    for (i = 0; i < 130; i++) {
+        tv[i] = i + 1;
+    }
+    tabled(L"Luminance", 0x2003, 4, tv, 64, -1, 0x0c, 0);
+    tabled(L"Chrominance", 0x2003, 4, tv, 64, -1, 0x0c, 0);
+    tabled(L"Luminance", 0x2003, 4, tv, 64, 0.25f, 0x0c, 0);
+    tabled(L"Luminance", 0x2003, 4, tv, 63, -1, 0x0c, 0);
+    tabled(L"Luminance", 0x2003, 4, tv, 64, -1, 0x0c, 5);
+    tabled(L"Luminance", 0x2002, 2, tv, 64, -1, 0x0c, 0);
+    tv[0] = 0;
+    tv[1] = 300;
+    tv[2] = -1;
+    tv[3] = 70000;
+    tabled(L"Luminance", 0x2003, 4, tv, 64, 0.9f, 0x0c, 0);
+    filled(12, dc_counts, 12);
+    tabled(L"JpegLumaDcHuffmanTable", 0x2011, 1, hv, 24, -1, 0x0c, 0);
+    tabled(L"JpegChromaDcHuffmanTable", 0x2011, 1, hv, 23, -1, 0x0c, 0);
+    filled(16, ac_counts, 162);
+    tabled(L"JpegChromaAcHuffmanTable", 0x2011, 1, hv, 178, -1, 0x0c, 0);
+    tabled(L"JpegLumaAcHuffmanTable", 0x2011, 1, hv, 178, -1, 0x08, 0);
+    kept(0);
+    kept(1);
+    kept(2);
+    kept(3);
     ExitProcess(42);
 }

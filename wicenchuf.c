@@ -183,17 +183,6 @@ static void sourced(void) {
     shutting();
     CALL0(bitmap, 2);
 }
-static void full(DWORD one, DWORD two, DWORD values) {
-    DWORD i;
-    for (i = 0; i < 300; i++) {
-        hv[i] = 0;
-    }
-    hv[0] = (unsigned char)one;
-    hv[1] = (unsigned char)two;
-    for (i = 0; i < values; i++) {
-        hv[12 + i] = (unsigned char)i;
-    }
-}
 
 /* 値の無い交流の表は、行が MCU に満たない間は書けるか。 */
 static void empty(DWORD lines) {

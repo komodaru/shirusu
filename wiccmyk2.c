@@ -143,6 +143,12 @@ static void large(DWORD w, DWORD h, DWORD step) {
     CALL1(picture, F_INITIALIZE, boxed);
     CALL2(picture, F_SIZE, w, h);
     CALL1(picture, F_FORMAT, &format);
+    if (dense) {
+        union { double d; DWORD w[2]; } x, y;
+        x.d = 120.0;
+        y.d = 300.0;
+        CALL4(picture, F_RESOLUTION, x.w[0], x.w[1], y.w[0], y.w[1]);
+    }
     for (y = 0; y < h; y += step) {
         DWORD lines = h - y < step ? h - y : step;
         CALL4(picture, F_PIXELS, lines, stride, stride * lines, img + y * stride);
@@ -159,6 +165,7 @@ static void large(DWORD w, DWORD h, DWORD step) {
     shutting();
 }
 
+static DWORD bare, dense;
 static void cmyk(DWORD w, DWORD h, DWORD pattern, DWORD sampling, float quality, DWORD code) {
     GUID format = format_of_code(code);
     OPTION options[2] = {{0}, {0}};
@@ -176,6 +183,12 @@ static void cmyk(DWORD w, DWORD h, DWORD pattern, DWORD sampling, float quality,
         options[count].name = L"ImageQuality";
         values[count].vt = 4;
         values[count].value = bits.d;
+        count++;
+    }
+    if (bare) {
+        options[count].name = L"SuppressApp0";
+        values[count].vt = 11;
+        values[count].value = 0xffff;
         count++;
     }
     for (i = 0; i < sizeof target; i++) {
@@ -196,6 +209,12 @@ static void cmyk(DWORD w, DWORD h, DWORD pattern, DWORD sampling, float quality,
     CALL1(picture, F_INITIALIZE, boxed);
     CALL2(picture, F_SIZE, w, h);
     CALL1(picture, F_FORMAT, &format);
+    if (dense) {
+        union { double d; DWORD w[2]; } x, y;
+        x.d = 120.0;
+        y.d = 300.0;
+        CALL4(picture, F_RESOLUTION, x.w[0], x.w[1], y.w[0], y.w[1]);
+    }
     called(" pixels", CALL4(picture, F_PIXELS, h, stride, stride * h, img));
     CALL0(picture, F_COMMIT);
     CALL0(made, 11);
@@ -207,15 +226,14 @@ static void cmyk(DWORD w, DWORD h, DWORD pattern, DWORD sampling, float quality,
 void entry(void) {
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     wic = factory();
-    cmyk(8, 8, 0, 0, -1, 0x1c);
-    cmyk(16, 16, 0, 0, -1, 0x1c);
-    cmyk(1, 1, 0, 0, -1, 0x1c);
-    cmyk(16, 16, 1, 0, -1, 0x1c);
-    cmyk(13, 9, 2, 0, -1, 0x1c);
-    cmyk(16, 16, 2, 3, -1, 0x1c);
-    cmyk(16, 16, 2, 2, -1, 0x1c);
-    cmyk(16, 16, 2, 4, -1, 0x1c);
-    cmyk(16, 16, 2, 0, 0.5f, 0x1c);
-    cmyk(16, 16, 2, 0, 1.0f, 0x1c);
+    cmyk(1, 1, 2, 0, -1, 0x1c);
+    cmyk(17, 9, 2, 0, -1, 0x1c);
+    cmyk(33, 24, 2, 0, -1, 0x1c);
+    cmyk(8, 40, 1, 0, -1, 0x1c);
+    bare = 1;
+    cmyk(8, 8, 2, 0, -1, 0x1c);
+    bare = 0;
+    dense = 1;
+    cmyk(8, 8, 2, 0, -1, 0x1c);
     ExitProcess(42);
 }

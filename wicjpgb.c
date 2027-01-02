@@ -215,6 +215,7 @@ static void chosen_formats(void) {
     }
 }
 
+int _fltused = 1;
 static unsigned char large[600 * 3 * 400];
 
 static void timing(DWORD code, DWORD w, DWORD h, DWORD bpp, DWORD step, int noisy) {

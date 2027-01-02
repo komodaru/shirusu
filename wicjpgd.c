@@ -196,7 +196,8 @@ static void properties(void) {
         {
             VAR value = {0, 0, 0, 0, 0, 0};
             HRESULT errors = 0;
-            called(" read", CALL4(bag, 3, 1, &options[i], NULL, &value));
+            called(" read", CALL5(bag, 3, 1, &options[i], NULL, &value, &errors));
+            line("  errors", errors);
             line("  vt", value.vt);
             line("  value", value.value);
         }

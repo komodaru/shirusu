@@ -1,4 +1,4 @@
-/* GIF のエンコーダーの呼び出しの順、複数の絵、絵の設定の入れ物、解像度、透過色を持つ全体の表を測る。 */
+/* WIC の GIF のメタデータの書き手: 受ける名前と型、書かれる塊と順。 */
 #include "wicfile.h"
 
 IMPORT HRESULT WINAPI CreateStreamOnHGlobal(HANDLE memory, int delete_on_release, void **stream);
@@ -177,22 +177,63 @@ static void begin(const char *name, void **writer) {
     called(" get", CALL1(frame, 13, writer));
 }
 
-static unsigned char data[700];
+static void tells(void *writer) {
+    BYTE guid[16] = {0};
+    WCHAR text[8];
+    UINT count;
+    DWORD room;
+    called(" container", CALL1(writer, 3, guid));
+    bytes(" guid", guid, 16);
+    for (room = 0; room < 4; room++) {
+        fill((unsigned char *)text, 0xee, sizeof text);
+        count = 0xeeeeeeee;
+        called(" location", CALL3(writer, 4, room, text, &count));
+        line(" count", count);
+        bytes(" text", (unsigned char *)text, 8);
+    }
+    count = 0;
+    called(" sizing", CALL3(writer, 4, 0, NULL, &count));
+    line(" count", count);
+    called(" nocount", CALL3(writer, 4, 8, text, NULL));
+}
 
 void entry(void) {
     static unsigned char netscape[] = "NETSCAPE2.0";
     static unsigned char other[] = "OTHERAPP1.0";
     static unsigned char loop[] = {3, 1, 5, 0, 0};
     static const DWORD CLEARED[] = {0xff000000, 0xffff0000, 0x00000000, 0xff0000ff};
-    void *writer = NULL, *global = NULL, *cleared;
+    void *writer = NULL, *global = NULL, *cleared, *second = NULL;
+    VAR v = {0};
     DWORD i;
-    UINT refs;
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     wic = factory();
     for (i = 0; i < 4; i++) {
         wide[i] = (unsigned char)i;
     }
     cleared = made_palette(CLEARED, 4);
+
+    plain("early");
+    writer = NULL;
+    called(" get", CALL1(frame, 13, &writer));
+    CALL1(frame, F_INITIALIZE, bag);
+    called(" get", CALL1(frame, 13, &writer));
+    tells(writer);
+    v.vt = 18;
+    v.lo = 7;
+    called(" noname", CALL2(writer, 7, NULL, &v));
+    called(" novalue", CALL2(writer, 7, L"/grctlext/Delay", NULL));
+    set(writer, " ui4", L"/grctlext/Delay", 19, 7, 0);
+    set(writer, " item", L"/grctlext/Nothing", 18, 7, 0);
+    set(writer, " block", L"/nothing/Delay", 18, 7, 0);
+    set(writer, " signature", L"/logscrdesc/Signature", 30, (DWORD)"GIF89a", 0);
+    vec(writer, " short", L"/appext/Application", netscape, 10);
+    vec(writer, " long", L"/appext/Application", netscape, 12);
+    {
+        static unsigned char bad[] = {2, 7, 0, 0};
+        vec(writer, " run", L"/appext/Data", bad, 4);
+    }
+    one_frame();
+    finish();
 
     begin("comment-app-delay", &writer);
     set(writer, " comment", L"/commentext/TextEntry", 30, (DWORD)"c", 0);
@@ -209,13 +250,22 @@ void entry(void) {
     vec(writer, " a1", L"/[1]appext/Application", other, 11);
     vec(writer, " d1", L"/[1]appext/Data", loop, 5);
     vec(writer, " a0", L"/appext/Application", other, 11);
+    set(writer, " comment2", L"/commentext/TextEntry", 30, (DWORD)"dd", 0);
     one_frame();
     finish();
 
-    plain("transparent-frame");
+    begin("place", &writer);
+    set(writer, " left", L"/imgdesc/Left", 18, 3, 0);
+    set(writer, " top", L"/imgdesc/Top", 18, 1, 0);
+    set(writer, " width", L"/imgdesc/Width", 18, 9, 0);
+    set(writer, " interlace", L"/imgdesc/InterlaceFlag", 11, 0xffff, 0);
+    one_frame();
+    finish();
+
+    plain("transparent-comment");
     CALL1(frame, F_INITIALIZE, bag);
     CALL1(frame, 13, &writer);
-    set(writer, " delay", L"/grctlext/Delay", 18, 7, 0);
+    set(writer, " comment", L"/commentext/TextEntry", 30, (DWORD)"c", 0);
     CALL1(frame, F_PALETTE, cleared);
     one_frame();
     finish();
@@ -224,28 +274,32 @@ void entry(void) {
     CALL1(frame, F_INITIALIZE, bag);
     CALL1(frame, F_PALETTE, cleared);
     CALL1(frame, 13, &writer);
+    set(writer, " comment", L"/commentext/TextEntry", 30, (DWORD)"c", 0);
     set(writer, " flag", L"/grctlext/TransparencyFlag", 11, 0, 0);
     set(writer, " index", L"/grctlext/TransparentColorIndex", 17, 1, 0);
+    set(writer, " disposal", L"/grctlext/Disposal", 17, 9, 0);
+    set(writer, " input", L"/grctlext/UserInputFlag", 11, 0xffff, 0);
     one_frame();
     finish();
 
-    plain("transparent-index-only");
-    CALL1(frame, F_INITIALIZE, bag);
-    CALL1(frame, F_PALETTE, cleared);
-    CALL1(frame, 13, &writer);
-    set(writer, " index", L"/grctlext/TransparentColorIndex", 17, 1, 0);
-    one_frame();
-    finish();
-
-    plain("global-transparent-and-delay");
+    plain("global");
     CALL1(encoder, 7, cleared);
-    CALL1(encoder, 12, &global);
+    called(" get", CALL1(encoder, 12, &global));
+    tells(global);
+    set(global, " resolution", L"/logscrdesc/ColorResolution", 17, 3, 0);
+    set(global, " background", L"/logscrdesc/BackgroundColorIndex", 17, 2, 0);
+    set(global, " width", L"/logscrdesc/Width", 18, 9, 0);
+    set(global, " aspect", L"/logscrdesc/PixelAspectRatio", 17, 5, 0);
+    set(global, " comment", L"/commentext/TextEntry", 30, (DWORD)"g", 0);
     set(global, " delay", L"/grctlext/Delay", 18, 5, 0);
+    vec(global, " a", L"/appext/Application", netscape, 11);
+    vec(global, " d", L"/appext/Data", loop, 5);
     CALL1(frame, F_INITIALIZE, bag);
     CALL1(frame, 13, &writer);
     set(writer, " disposal", L"/grctlext/Disposal", 17, 1, 0);
-    CALL2(frame, F_SIZE, 2, 2);
-    CALL4(frame, 10, 2, 2, 4, wide);
+    one_frame();
+    set(global, " late", L"/commentext/TextEntry", 30, (DWORD)"z", 0);
+    set(writer, " latef", L"/commentext/TextEntry", 30, (DWORD)"z", 0);
     finish();
 
     begin("after-two", &writer);
@@ -258,17 +312,11 @@ void entry(void) {
     finish();
 
     begin("lifetime", &writer);
-    refs = CALL0(writer, 1);
-    line(" addref", refs);
-    refs = CALL0(writer, 2);
-    line(" release", refs);
-    {
-        void *second = NULL;
-        CALL1(frame, 13, &second);
-        line(" same", second == writer);
-        refs = CALL0(second, 2);
-        line(" release2", refs);
-    }
+    line(" addref", CALL0(writer, 1));
+    line(" release", CALL0(writer, 2));
+    CALL1(frame, 13, &second);
+    line(" same", second == writer);
+    line(" release2", CALL0(second, 2));
     set(writer, " delay", L"/grctlext/Delay", 18, 7, 0);
     line(" release1", CALL0(writer, 2));
     one_frame();

@@ -163,85 +163,79 @@ static void bytes_in(DWORD step) {
 }
 
 static unsigned char out8[1024];
-static DWORD got[256];
+static unsigned char bgr[4096];
 
-static void measured(const char *name, DWORD code, DWORD bits, DWORD w, DWORD h, void *source_palette, void *local) {
-    void *source = source_of(code, w, h, bits, source_palette);
+static void converted(const char *name, void *source, void *palette) {
     GUID index8 = format_of_code(0x04);
-    DWORD transparent;
+    void *converter = NULL;
+    UINT size[2] = {0, 0};
+    CALL2(source, 3, &size[0], &size[1]);
+    CALL1(wic, 10, &converter);
+    called(" initialize", CALL7(converter, 8, source, &index8, 8, palette, 0, 0x40490000, 0));
+    fill(out8, 0xee, sizeof out8);
+    called(name, CALL4(converter, 7, NULL, size[0], size[0] * size[1], out8));
+    bytes(name, out8, size[0] * size[1]);
+    RELEASE(converter);
+}
+
+static void measured(const char *name, DWORD code, DWORD bits, DWORD w, DWORD h, void *source_palette, void *global, void *local) {
+    void *source = source_of(code, w, h, bits, source_palette);
+    void *palette = local != NULL ? local : global;
     plain(name);
+    if (global != NULL) {
+        called(" global", CALL1(encoder, ENC_PALETTE, global));
+    }
     called(" initialize", CALL1(frame, F_INITIALIZE, bag));
     if (local != NULL) {
         called(" palette", CALL1(frame, F_PALETTE, local));
     }
     called(" source", CALL2(frame, F_SOURCE, source, NULL));
     finish();
-    for (transparent = 0; transparent < 2; transparent++) {
-        void *palette = local, *made = NULL, *converter = NULL;
-        DWORD count = 0;
-        if (palette == NULL) {
-            CALL1(wic, NEW_PALETTE_SLOT, &made);
-            CALL3(made, 5, source, 256, transparent);
-            palette = made;
-        }
-        line("transparent", transparent);
-        CALL3(palette, 9, 256, got, &count);
-        bytes(" colors", (const unsigned char *)got, count * 4);
-        CALL1(wic, 10, &converter);
-        called(" initialize", CALL7(converter, 8, source, &index8, 8, palette, 0, 0x40490000, 0));
-        fill(out8, 0xee, sizeof out8);
-        called(" copy", CALL4(converter, 7, NULL, w, w * h, out8));
-        bytes(" pixels", out8, w * h);
-        RELEASE(converter);
-        if (made != NULL) {
+    if (palette != NULL) {
+        converted(" converted", source, palette);
+        if (code == 0x0f) {
+            GUID bgr24 = format_of_code(0x0c);
+            void *converter = NULL, *made = NULL;
+            CALL1(wic, 10, &converter);
+            CALL7(converter, 8, source, &bgr24, 0, NULL, 0, 0, 0);
+            CALL4(converter, 7, NULL, w * 3, w * h * 3, bgr);
+            CALL7(wic, 20, w, h, &bgr24, w * 3, w * h * 3, bgr, &made);
+            converted(" viabgr", made, palette);
             RELEASE(made);
+            RELEASE(converter);
         }
     }
     RELEASE(source);
 }
 
 void entry(void) {
-    static const DWORD PLAIN[] = {0xff000000, 0xffff0000, 0xff00ff00, 0xff0000ff};
-    static const DWORD HALF[] = {0xff000000, 0x7fff0000, 0x8000ff00, 0xff0000ff};
+    static const DWORD CLEARED[] = {0xff000000, 0xffff0000, 0x00000000, 0xff0000ff};
     static DWORD many[16];
-    void *plain4, *half, *four, *sixteen;
+    void *four, *sixteen, *cleared;
     DWORD i;
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     wic = factory();
     for (i = 0; i < 16; i++) {
         many[i] = 0xff000000 | (i * 0x100f11);
     }
-    plain4 = made_palette(PLAIN, 4);
-    half = made_palette(HALF, 4);
     sixteen = made_palette(many, 16);
+    cleared = made_palette(CLEARED, 4);
     four = palette_of(4);
-    bytes_in(0x1b);
-    measured("index1", 0x01, 1, 9, 3, plain4, NULL);
-    measured("index2", 0x02, 2, 9, 3, plain4, NULL);
-    measured("index4-plain", 0x03, 4, 8, 3, sixteen, NULL);
-    measured("index4-half", 0x03, 4, 8, 3, half, NULL);
-    measured("index8-half", 0x04, 8, 4, 3, half, NULL);
+    bytes_in(0x11);
+    measured("index8-none", 0x04, 8, 4, 4, sixteen, NULL, NULL);
+    measured("index8-global", 0x04, 8, 4, 4, sixteen, four, NULL);
+    measured("index8-local", 0x04, 8, 4, 4, sixteen, NULL, four);
+    measured("index4-global", 0x03, 4, 4, 4, sixteen, four, NULL);
+    measured("index4-local", 0x03, 4, 4, 4, sixteen, NULL, four);
+    measured("index1-local", 0x01, 1, 9, 3, sixteen, NULL, four);
     bytes_in(37);
-    measured("bgr555", 0x09, 16, 6, 4, NULL, NULL);
-    measured("bgr565", 0x0a, 16, 6, 4, NULL, NULL);
-    measured("gray16", 0x0b, 16, 6, 4, NULL, NULL);
-    measured("rgb24", 0x0d, 24, 6, 4, NULL, NULL);
-    measured("bgr32", 0x0e, 32, 6, 4, NULL, NULL);
-    measured("pbgra", 0x10, 32, 6, 4, NULL, NULL);
-    measured("rgb48", 0x15, 48, 6, 4, NULL, NULL);
-    measured("rgba64", 0x16, 64, 6, 4, NULL, NULL);
-    measured("bgra-local", 0x0f, 32, 6, 4, NULL, four);
-    for (i = 0; i < 64; i++) {
-        wide[4 * i] = (unsigned char)(i * 7);
-        wide[4 * i + 1] = (unsigned char)(i * 11);
-        wide[4 * i + 2] = (unsigned char)(i * 13);
-        wide[4 * i + 3] = (unsigned char)(124 + i % 8);
-    }
-    measured("bgra-border", 0x0f, 32, 8, 2, NULL, NULL);
-    for (i = 0; i < 64; i++) {
-        wide[4 * i + 3] = 255;
-    }
-    measured("bgra-opaque", 0x0f, 32, 8, 2, NULL, NULL);
+    measured("bgra-local", 0x0f, 32, 6, 4, NULL, NULL, four);
+    measured("bgra-global", 0x0f, 32, 6, 4, NULL, four, NULL);
+    measured("bgra-cleared", 0x0f, 32, 6, 4, NULL, NULL, cleared);
+    measured("bgr-cleared", 0x0c, 24, 6, 4, NULL, NULL, cleared);
+    measured("gray8-local", 0x08, 8, 6, 4, NULL, NULL, four);
+    measured("gray8-few", 0x08, 8, 6, 1, NULL, NULL, NULL);
+    measured("bgr-two", 0x0c, 24, 2, 1, NULL, NULL, NULL);
     RELEASE(wic);
     ExitProcess(42);
 }

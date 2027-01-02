@@ -179,7 +179,7 @@ static void frames_of(const char *name, void *global, const struct step *steps, 
     for (i = 0; i < count; i++) {
         void *source;
         if (i != 0) {
-            CALL3(encoder, ENC_FRAME, &frame, &bag);
+            CALL2(encoder, ENC_FRAME, &frame, &bag);
         }
         bytes_in(steps[i].fill);
         source = source_of(steps[i].code, steps[i].w, steps[i].h, steps[i].bits, steps[i].source_palette);

@@ -679,70 +679,8 @@ static void creations(void) {
     called(" null-out", CALL3(wic, ENCODER, &PNG, NULL, NULL));
 }
 
-static void chunks(DWORD length) {
-    DWORD at = 8;
-    while (at + 8 <= length) {
-        DWORD size = ((DWORD)wide[at] << 24) | ((DWORD)wide[at + 1] << 16) | ((DWORD)wide[at + 2] << 8) | wide[at + 3];
-        bytes(" chunk", wide + at + 4, 4);
-        line("  size", size);
-        at += 12 + size;
-    }
-}
 
-static void checksum(DWORD length) {
-    DWORD i, a = 1, b = 0;
-    for (i = 0; i < length; i++) {
-        a = (a + wide[i]) % 65521;
-        b = (b + a) % 65521;
-    }
-    line(" length", length);
-    line(" adler", b << 16 | a);
-}
 
-static void big(DWORD code, DWORD w, DWORD h, DWORD bpp, DWORD step, int dpi, DWORD colors) {
-    GUID format = format_of_code(code);
-    DWORD done, stride = (w * bpp + 7) / 8;
-    static const double d = 96.0;
-    const DWORD *x = (const DWORD *)&d;
-    void *palette = NULL;
-    start("big");
-    line(" code", code);
-    line(" w", w);
-    line(" h", h);
-    line(" step", step);
-    line(" dpi", dpi);
-    line(" colors", colors);
-    stream = encoder = frame = bag = NULL;
-    fill(wide, 0xee, sizeof wide);
-    CALL1(wic, NEW_STREAM, &stream);
-    CALL2(stream, STREAM_FROM_MEMORY, wide, sizeof wide);
-    CALL3(wic, ENCODER, &PNG, NULL, &encoder);
-    CALL2(encoder, ENC_INITIALIZE, stream, 2);
-    CALL2(encoder, ENC_FRAME, &frame, &bag);
-    CALL1(frame, F_INITIALIZE, bag);
-    CALL2(frame, F_SIZE, w, h);
-    CALL1(frame, F_FORMAT, &format);
-    if (dpi) {
-        CALL4(frame, F_RESOLUTION, x[0], x[1], x[0], x[1]);
-    }
-    if (colors != 0) {
-        palette = palette_of(colors, 0xff000000u);
-        CALL1(frame, F_PALETTE, palette);
-    }
-    SetLastError(MARK);
-    for (done = 0; done < h; done += step) {
-        DWORD lines = h - done < step ? h - done : step;
-        called(" pixels", CALL4(frame, F_PIXELS, lines, stride, stride * lines, noise + done * stride));
-    }
-    called(" framecommit", CALL0(frame, F_COMMIT));
-    called(" commit", CALL0(encoder, ENC_COMMIT));
-    checksum(position());
-    chunks(position());
-    closed();
-    if (palette != NULL) {
-        RELEASE(palette);
-    }
-}
 
 static void sizes(void) {
     static const DWORD sides[][2] = {{0x100000, 1}, {0x1000000, 1}, {0x2000000, 1}, {0x7ffffff, 1}, {0x8000000, 1}, {1, 0x1000000}, {1, 0x7fffffff}, {100000, 100000}, {0x8000, 0x8000}, {0xffff, 0xffff}, {0x10000, 1}, {0x10001, 1}, {1, 0x10001}, {40000, 40000}, {0x5000, 0x10000}, {0x7fffff, 1}};
@@ -780,58 +718,31 @@ static void other_palettes(void) {
     }
 }
 
-static void small_room(DWORD room, DWORD step) {
-    GUID format = format_of_code(0x0c);
-    DWORD done;
-    start("room");
-    line(" room", room);
-    line(" step", step);
-    stream = encoder = frame = bag = NULL;
-    CALL1(wic, NEW_STREAM, &stream);
-    CALL2(stream, STREAM_FROM_MEMORY, wide, room);
-    CALL3(wic, ENCODER, &PNG, NULL, &encoder);
-    CALL2(encoder, ENC_INITIALIZE, stream, 2);
-    CALL2(encoder, ENC_FRAME, &frame, &bag);
-    CALL1(frame, F_INITIALIZE, bag);
-    CALL2(frame, F_SIZE, 190, 400);
-    CALL1(frame, F_FORMAT, &format);
-    SetLastError(MARK);
-    for (done = 0; done < 400; done += step) {
-        called(" pixels", CALL4(frame, F_PIXELS, step, 570, 570 * step, noise + done * 570));
-    }
-    called(" pixels-more", CALL4(frame, F_PIXELS, 1, 570, 570, noise));
-    called(" framecommit", CALL0(frame, F_COMMIT));
-    called(" commit", CALL0(encoder, ENC_COMMIT));
-    called(" commit", CALL0(encoder, ENC_COMMIT));
-    closed();
-}
 
 
 void entry(void) {
     DWORD i;
-    GUID format = format_of_code(0x0c);
-    void *components = NULL, *component = NULL;
-    DWORD fetched = 0;
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     wic = factory();
-    CALL3(wic, 23, 0x3f, 0, &components);
-    while (CALL3(components, 3, 1, &component, &fetched) == 0) {
-        RELEASE(component);
+    for (i = 0; i < sizeof pixels; i++) {
+        pixels[i] = (unsigned char)(i * 37 + 11);
     }
-    for (i = 0; i < 2; i++) {
-        stream = encoder = frame = bag = NULL;
-        clear();
-        CALL1(wic, NEW_STREAM, &stream);
-        CALL2(stream, STREAM_FROM_MEMORY, target, sizeof target);
-        SetLastError(MARK);
-        called(" create", CALL3(wic, ENCODER, &PNG, NULL, &encoder));
-        called(" initialize", CALL2(encoder, ENC_INITIALIZE, stream, 2));
-        called(" frame", CALL2(encoder, ENC_FRAME, &frame, &bag));
-        called(" frame-initialize", CALL1(frame, F_INITIALIZE, bag));
-        called(" size", CALL2(frame, F_SIZE, 3, 2));
-        called(" format", CALL1(frame, F_FORMAT, &format));
-        called(" pixels", write_lines(2, 12, 24));
-        finish();
-    }
+    sizes();
+    other_palettes();
+    first_use();
+    formats_chosen();
+    kinds();
+    strides();
+    palettes();
+    resolutions();
+    empty_states();
+    writing();
+    after("after-pixels", 0);
+    after("after-frame-commit", 1);
+    after("after-commit", 2);
+    encoders();
+    streams();
+    objects();
+    creations();
     ExitProcess(42);
 }

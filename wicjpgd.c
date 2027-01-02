@@ -57,7 +57,8 @@ static const GUID OTHERS[] = {
     {0x00de6b9a, 0xc101, 0x434b, {0xb5, 0x02, 0xd0, 0x16, 0x5e, 0xe1, 0x12, 0x2c}},
     {0x58ad26c2, 0xc623, 0x4d9d, {0xb3, 0x20, 0x38, 0x7e, 0x49, 0xf8, 0xc4, 0x42}}};
 
-static unsigned char target[1048576];
+static unsigned char target[65536];
+int _fltused = 1;
 static unsigned char pixels[256];
 static void *stream, *encoder, *frame, *bag;
 
@@ -170,136 +171,95 @@ static void *palette_of(DWORD count, DWORD first) {
 
 static unsigned char img[64 * 64 * 4];
 
-static void one(DWORD code, DWORD w, DWORD h, DWORD bpp, int pattern) {
+static unsigned char img[64 * 64 * 4];
+
+typedef struct { DWORD type; unsigned short vt, cf; DWORD hint; wchar_t *name; BYTE clsid[16]; } OPTION;
+typedef struct { unsigned short vt, r1, r2, r3; DWORD value, high; } VAR;
+
+static void properties(void) {
+    DWORD count = 0, got = 0, i, j;
+    OPTION options[16];
+    opened();
+    called(" count", CALL1(bag, 5, &count));
+    line("  n", count);
+    called(" info", CALL4(bag, 6, 0, count, options, &got));
+    for (i = 0; i < got; i++) {
+        put("option ");
+        for (j = 0; options[i].name[j]; j++) {
+            char c[2] = {(char)options[i].name[j], 0};
+            put(c);
+        }
+        line(" type", options[i].type);
+        line(" vt", options[i].vt);
+        line(" hint", options[i].hint);
+        {
+            VAR value = {0, 0, 0, 0, 0, 0};
+            HRESULT errors = 0;
+            called(" read", CALL4(bag, 3, 1, &options[i], NULL, &value));
+            line("  vt", value.vt);
+            line("  value", value.value);
+        }
+    }
+    closed();
+}
+
+static void set(const wchar_t *name, unsigned short vt, DWORD value, DWORD w, DWORD h, DWORD code, DWORD bpp) {
+    OPTION option = {0};
+    VAR var = {0, 0, 0, 0, 0, 0};
     GUID format = format_of_code(code);
     DWORD stride = (w * bpp + 7) / 8, x, y;
     unsigned seed = 1;
+    option.name = (wchar_t *)name;
+    var.vt = vt;
+    var.value = value;
     for (y = 0; y < h; y++) {
         for (x = 0; x < stride; x++) {
             seed = seed * 1103515245u + 12345u;
-            img[y * stride + x] = pattern == 0 ? 0x80 : pattern == 1 ? (unsigned char)(x * 7 + y * 13) : (unsigned char)(seed >> 16);
+            img[y * stride + x] = (unsigned char)(seed >> 16);
         }
     }
-    start("case");
-    line(" code", code);
+    start("set");
+    put("name ");
+    for (x = 0; name[x]; x++) {
+        char c[2] = {(char)name[x], 0};
+        put(c);
+    }
+    put("\r\n");
+    line(" vt", vt);
+    line(" value", value);
     line(" w", w);
     line(" h", h);
-    line(" pattern", pattern);
+    line(" code", code);
     opened();
+    called(" write", CALL3(bag, 4, 1, &option, &var));
     called(" initialize", CALL1(frame, F_INITIALIZE, bag));
-    called(" size", CALL2(frame, F_SIZE, w, h));
-    called(" format", CALL1(frame, F_FORMAT, &format));
+    CALL2(frame, F_SIZE, w, h);
+    CALL1(frame, F_FORMAT, &format);
     put(" got ");
     put_format(&format);
     put_byte(format.data4[7]);
     put("\r\n");
     called(" pixels", CALL4(frame, F_PIXELS, h, stride, stride * h, img));
-    line("  at", position());
-    finish();
-}
-
-static void chosen_formats(void) {
-    DWORD c;
-    for (c = 0x01; c <= 0x30; c++) {
-        GUID format = format_of_code(c);
-        opened();
-        CALL1(frame, F_INITIALIZE, bag);
-        put("format ");
-        put_byte(c);
-        put(" ");
-        put_hex((DWORD)CALL1(frame, F_FORMAT, &format));
-        put(" ");
-        put_byte(format.data4[7]);
-        put("\r\n");
-        closed();
-    }
-}
-
-int _fltused = 1;
-static unsigned char large[600 * 3 * 400];
-
-static void timing(DWORD code, DWORD w, DWORD h, DWORD bpp, DWORD step, int noisy) {
-    GUID format = format_of_code(code);
-    DWORD stride = (w * bpp + 7) / 8, done, i;
-    unsigned seed = 1;
-    for (i = 0; i < stride * h; i++) {
-        seed = seed * 1103515245u + 12345u;
-        large[i] = noisy ? (unsigned char)(seed >> 16) : (unsigned char)(i / 7);
-    }
-    start("timing");
-    line(" code", code);
-    line(" w", w);
-    line(" h", h);
-    line(" step", step);
-    line(" noisy", noisy);
-    opened();
-    CALL1(frame, F_INITIALIZE, bag);
-    CALL2(frame, F_SIZE, w, h);
-    CALL1(frame, F_FORMAT, &format);
-    for (done = 0; done < h; done += step) {
-        DWORD lines = h - done < step ? h - done : step;
-        CALL4(frame, F_PIXELS, lines, stride, stride * lines, large + done * stride);
-        line(" at", position());
-    }
-    called(" framecommit", CALL0(frame, F_COMMIT));
-    line(" at", position());
-    called(" commit", CALL0(encoder, ENC_COMMIT));
-    line(" at", position());
-    closed();
-}
-
-static void resolution(double x, double y) {
-    const DWORD *a = (const DWORD *)&x, *b = (const DWORD *)&y;
-    GUID format = format_of_code(0x0c);
-    start("resolution");
-    opened();
-    CALL1(frame, F_INITIALIZE, bag);
-    CALL2(frame, F_SIZE, 3, 2);
-    CALL1(frame, F_FORMAT, &format);
-    called(" set", CALL4(frame, F_RESOLUTION, a[0], a[1], b[0], b[1]));
-    called(" pixels", write_lines(2, 12, 24));
     finish();
 }
 
 void entry(void) {
+    static const float q[] = {0.0f, 0.01f, 0.1f, 0.25f, 0.5f, 0.75f, 0.9f, 0.95f, 1.0f, 1.5f, -0.5f};
     DWORD i;
-    static const double dpi[] = {96.0, 72.0, 96.5, 96.49, 0.4, 0.5, 1.0, 65535.0, 65536.0, 1e9, 0.0, -1.0};
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     wic = factory();
-    for (i = 0; i < sizeof pixels; i++) {
-        pixels[i] = (unsigned char)(i * 37 + 11);
+    properties();
+    for (i = 0; i < sizeof q / sizeof *q; i++) {
+        set(L"ImageQuality", 4, *(const DWORD *)&q[i], 17, 9, 0x0c, 24);
     }
-    timing(0x0c, 600, 400, 24, 400, 1);
-    timing(0x0c, 600, 400, 24, 8, 1);
-    timing(0x0c, 600, 400, 24, 16, 1);
-    timing(0x0c, 600, 400, 24, 7, 1);
-    timing(0x08, 600, 400, 8, 8, 1);
-    timing(0x0c, 16, 400, 24, 1, 0);
-    for (i = 0; i < sizeof dpi / sizeof *dpi; i++) {
-        resolution(dpi[i], dpi[i]);
+    for (i = 0; i < 6; i++) {
+        set(L"JpegYCrCbSubsampling", 17, i, 33, 17, 0x0c, 24);
     }
-    resolution(100.0, 200.0);
-    {
-        start("empty");
-        opened();
-        CALL1(frame, F_INITIALIZE, bag);
-        called(" framecommit", CALL0(frame, F_COMMIT));
-        called(" commit", CALL0(encoder, ENC_COMMIT));
-        file();
-        closed();
-        start("unfinished");
-        opened();
-        CALL1(frame, F_INITIALIZE, bag);
-        CALL2(frame, F_SIZE, 3, 3);
-        {
-            GUID format = format_of_code(0x0c);
-            CALL1(frame, F_FORMAT, &format);
-        }
-        called(" pixels", write_lines(2, 12, 24));
-        called(" framecommit", CALL0(frame, F_COMMIT));
-        called(" commit", CALL0(encoder, ENC_COMMIT));
-        file();
-        closed();
-    }
+    set(L"ImageQuality", 5, 0, 8, 8, 0x0c, 24);
+    set(L"SuppressApp0", 11, 0xffff, 8, 8, 0x0c, 24);
+    set(L"NoSuchOption", 3, 1, 8, 8, 0x0c, 24);
+    set(L"BitmapTransform", 17, 1, 17, 9, 0x0c, 24);
+    set(L"ImageQuality", 4, 0x3f000000, 17, 9, 0x08, 8);
+    set(L"ImageQuality", 4, 0x3f666666, 9, 9, 0x1c, 32);
     ExitProcess(42);
 }

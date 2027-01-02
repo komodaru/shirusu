@@ -157,7 +157,7 @@ static const DWORD COLORS_[] = {0xff000000, 0xffff0000, 0xff00ff00, 0xff0000ff, 
 
 static DWORD many[256];
 
-static void *colors_of(const DWORD *colors, DWORD count) {
+static void *palette_from(const DWORD *colors, DWORD count) {
     void *palette = NULL;
     CALL1(wic, NEW_PALETTE_SLOT, &palette);
     CALL2(palette, 4, colors, count);
@@ -212,11 +212,11 @@ void entry(void) {
     for (i = 0; i < 256; i++) {
         many[i] = 0xff000000 | (i * 0x010203);
     }
-    four = colors_of(COLORS_, 4);
-    three = colors_of(COLORS_ + 1, 3);
-    sixteen = colors_of(many, 16);
-    all = colors_of(many, 256);
-    clear = colors_of(CLEAR, 3);
+    four = palette_from(COLORS_, 4);
+    three = palette_from(COLORS_ + 1, 3);
+    sixteen = palette_from(many, 16);
+    all = palette_from(many, 256);
+    clear = palette_from(CLEAR, 3);
     run_frames("other-local", 5, 4, 3, four, three, NULL, 1);
     run_frames("two", 5, 4, 3, NULL, four, three, 1);
     run_frames("two-global", 5, 4, 4, four, NULL, four, 1);

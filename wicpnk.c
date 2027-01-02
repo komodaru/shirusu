@@ -4,8 +4,8 @@
 IMPORT HRESULT WINAPI CreateStreamOnHGlobal(HANDLE memory, int delete_on_release, void **stream);
 
 static const GUID PNG = {0x1b7cfaf4, 0x713f, 0x473c, {0xbb, 0xcd, 0x61, 0x37, 0x42, 0x5f, 0xae, 0xaf}};
-static unsigned char target[131072];
-static unsigned char pixels[131072];
+static unsigned char target[262144];
+static unsigned char pixels[262144];
 static DWORD seed;
 static DWORD dpi_mode, palette_mode;
 
@@ -85,7 +85,7 @@ static void save(const char *label, DWORD code, DWORD w, DWORD h, DWORD bits, DW
     show(" commit", CALL0(encoder, 11));
     CALL4(stream, STREAM_SEEK, 0, 0, 1, at);
     line(" length", at[0]);
-    bytes(" file", target, at[0] > 60000 ? 60000 : at[0]);
+    bytes(" file", target, at[0] > 131072 ? 131072 : at[0]);
     RELEASE(bag);
     RELEASE(frame);
     RELEASE(encoder);
@@ -96,27 +96,8 @@ void entry(void) {
     DWORD kind;
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     wic = factory();
-    for (dpi_mode = 1; dpi_mode <= 4; dpi_mode++) {
-        save("dpi", 0x0c, 2, 2, 24, 1);
-    }
-    dpi_mode = 0;
-    save("idx8 no palette", 0x04, 5, 3, 8, 1);
-    palette_mode = 256;
-    save("idx8", 0x04, 5, 3, 8, 1);
-    palette_mode = 2;
-    save("idx8 short", 0x04, 5, 3, 8, 1);
-    save("idx1", 0x01, 11, 3, 1, 2);
-    palette_mode = 0x202;
-    save("idx1 alpha", 0x01, 11, 3, 1, 2);
-    palette_mode = 16;
-    save("idx4", 0x03, 7, 3, 4, 1);
-    palette_mode = 4;
-    save("idx2", 0x02, 7, 3, 2, 1);
-    palette_mode = 0;
-    save("gray2", 0x06, 11, 3, 2, 2);
-    save("gray4", 0x07, 11, 3, 4, 1);
-    save("blackwhite", 0x05, 20, 2, 1, 2);
-    (void)kind;
     save("huge noise", 0x0c, 190, 200, 24, 2);
+    save("huger noise", 0x0c, 200, 210, 24, 2);
+    (void)dpi_mode;
     ExitProcess(42);
 }

@@ -143,12 +143,6 @@ static void large(DWORD w, DWORD h, DWORD step) {
     CALL1(picture, F_INITIALIZE, boxed);
     CALL2(picture, F_SIZE, w, h);
     CALL1(picture, F_FORMAT, &format);
-    if (dense) {
-        union { double d; DWORD w[2]; } x, y;
-        x.d = 120.0;
-        y.d = 300.0;
-        CALL4(picture, F_RESOLUTION, x.w[0], x.w[1], y.w[0], y.w[1]);
-    }
     for (y = 0; y < h; y += step) {
         DWORD lines = h - y < step ? h - y : step;
         CALL4(picture, F_PIXELS, lines, stride, stride * lines, img + y * stride);

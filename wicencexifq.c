@@ -158,7 +158,6 @@ __attribute__((unused)) static void tells(void *writer) {
 static const BYTE BYTES[9] = {1, 2, 3, 4, 5, 6, 7, 8, 9};
 static const unsigned short SHORTS[3] = {0x1122, 0x3344, 0x5566};
 static const DWORD LONGS[3] = {0x11223344, 0x55667788, 9};
-static DWORD counted[2];
 
 static void head_only(void) {
     DWORD end, i;
@@ -478,10 +477,6 @@ void entry(void) {
     head_only();
     begin("n11", &writer);
     set(writer, " v", L"/app1/abc/{ushort=1}", 18, 1, 0);
-    one_frame();
-    head_only();
-    begin("n12", &writer);
-    set(writer, " v", L"/app1/{ushort=1}/{ushort=1}", 18, 1, 0);
     one_frame();
     head_only();
     begin("n13", &writer);

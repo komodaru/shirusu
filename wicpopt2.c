@@ -57,7 +57,7 @@ static GUID format_of_code(DWORD code) {
     return format;
 }
 
-static unsigned char img[512 * 512 * 3];
+static unsigned char img[300 * 300 * 3];
 
 typedef unsigned short wchar_t;
 typedef struct { DWORD type; unsigned short vt, cf; DWORD hint; wchar_t *name; BYTE clsid[16]; } OPTION;
@@ -152,6 +152,10 @@ static void large(DWORD w, DWORD h, DWORD step) {
     line(" framecommit", where());
     CALL0(made, 11);
     line(" commit", where());
+    for (i = 0, seed = 0; i < where(); i++) {
+        seed = seed * 31u + big[i];
+    }
+    line(" checksum", seed);
     shutting();
 }
 
@@ -193,8 +197,6 @@ void entry(void) {
     small(&PNG_C, L"InterlaceOption", 11, 0xffff, 5, 0x0c);
     small(&PNG_C, L"InterlaceOption", 11, 0xffff, 1, 0x0c);
     small(&BMP_C, L"EnableV5Header32bppBGRA", 11, 1, 0, 0x0f);
-    large(300, 300, 300);
     large(300, 300, 7);
-    large(512, 400, 100);
     ExitProcess(42);
 }

@@ -694,7 +694,7 @@ static void chunks(DWORD length) {
 
 static void big(DWORD code, DWORD w, DWORD h, DWORD bpp, DWORD step, int dpi, DWORD colors) {
     GUID format = format_of_code(code);
-    DWORD done, stride = (w * bpp + 7) / 8;
+    DWORD seen, done, stride = (w * bpp + 7) / 8;
     static const double d = 96.0;
     const DWORD *x = (const DWORD *)&d;
     void *palette = NULL;
@@ -723,9 +723,15 @@ static void big(DWORD code, DWORD w, DWORD h, DWORD bpp, DWORD step, int dpi, DW
         CALL1(frame, F_PALETTE, palette);
     }
     SetLastError(MARK);
+    seen = 0;
     for (done = 0; done < h; done += step) {
         DWORD lines = h - done < step ? h - done : step;
-        called(" pixels", CALL4(frame, F_PIXELS, lines, stride, stride * lines, noise + done * stride));
+        CALL4(frame, F_PIXELS, lines, stride, stride * lines, noise + done * stride);
+        if (position() != seen) {
+            seen = position();
+            line(" after-lines", done + lines);
+            line("  at", seen);
+        }
     }
     called(" framecommit", CALL0(frame, F_COMMIT));
     called(" commit", CALL0(encoder, ENC_COMMIT));
@@ -750,26 +756,11 @@ void entry(void) {
             noise[i] = (unsigned char)(seed >> 16);
         }
     }
-    big(0x0c, 190, 400, 24, 50, 0, 0);
-    big(0x0c, 190, 400, 24, 400, 0, 0);
+    big(0x0c, 128, 170, 24, 1, 0, 0);
+    big(0x0c, 128, 169, 24, 1, 0, 0);
+    big(0x0c, 128, 171, 24, 1, 0, 0);
     big(0x0c, 190, 400, 24, 1, 0, 0);
-    big(0x0c, 190, 400, 24, 400, 1, 0);
-    big(0x08, 600, 400, 8, 100, 0, 0);
-    big(0x04, 600, 400, 8, 100, 1, 32);
-    first_use();
-    formats_chosen();
-    kinds();
-    strides();
-    palettes();
-    resolutions();
-    empty_states();
-    writing();
-    after("after-pixels", 0);
-    after("after-frame-commit", 1);
-    after("after-commit", 2);
-    encoders();
-    streams();
-    objects();
-    creations();
+    big(0x08, 600, 400, 8, 1, 0, 0);
+    big(0x04, 600, 400, 8, 1, 1, 32);
     ExitProcess(42);
 }

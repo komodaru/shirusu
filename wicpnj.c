@@ -7,6 +7,7 @@ static const GUID PNG = {0x1b7cfaf4, 0x713f, 0x473c, {0xbb, 0xcd, 0x61, 0x37, 0x
 static unsigned char target[131072];
 static unsigned char pixels[131072];
 static DWORD seed;
+static DWORD dpi_mode, palette_mode;
 
 static unsigned char noise(void) {
     seed = seed * 1103515245u + 12345u;
@@ -26,20 +27,6 @@ static void pattern(DWORD kind, DWORD stride, DWORD height) {
                 v = noise();
             } else if (kind == 3) {
                 v = (unsigned char)((x % 5) * 40 + (y % 3));
-            }
-            if (kind == 4) {
-                v = noise() & 3;
-            } else if (kind == 5) {
-                v = noise() & 15;
-            } else if (kind == 6) {
-                v = noise() & 1;
-            }
-            if (kind == 7) {
-                v = noise() % 5;
-            } else if (kind == 8) {
-                v = noise() % 6;
-            } else if (kind == 9) {
-                v = noise() % 7;
             }
             pixels[y * stride + x] = v;
         }
@@ -65,6 +52,27 @@ static void save(const char *label, DWORD code, DWORD w, DWORD h, DWORD bits, DW
     show(" init", CALL1(frame, 3, bag));
     show(" size", CALL2(frame, 4, w, h));
     show(" format", CALL1(frame, 6, &format));
+    if (dpi_mode != 0) {
+        static const DWORD dpis[][4] = {{0, 0x40580000, 0, 0x40580000}, {0, 0x40620000, 0, 0x40720c00}, {0, 0, 0, 0}, {0, 0x40580000, 0, 0}};
+        const DWORD *d = dpis[dpi_mode - 1];
+        show(" resolution", CALL4(frame, 5, d[0], d[1], d[2], d[3]));
+    }
+    if (palette_mode != 0) {
+        static DWORD colors[256];
+        void *palette = NULL;
+        DWORD i, n = palette_mode & 0x1ff;
+        for (i = 0; i < 256; i++) {
+            colors[i] = 0xff000000u | (i * 0x010305u);
+            if (palette_mode & 0x200) {
+                if (i < 2) {
+                    colors[i] = (i * 0x80000000u) | 0x123456u;
+                }
+            }
+        }
+        CALL1(wic, NEW_PALETTE, &palette);
+        CALL2(palette, 6, colors, n);
+        show(" palette", CALL1(frame, 8, palette));
+    }
     put(" is ");
     put_format(&format);
     put("\r\n");
@@ -77,7 +85,7 @@ static void save(const char *label, DWORD code, DWORD w, DWORD h, DWORD bits, DW
     show(" commit", CALL0(encoder, 11));
     CALL4(stream, STREAM_SEEK, 0, 0, 1, at);
     line(" length", at[0]);
-    bytes(" file", target, at[0] > 100000 ? 100000 : at[0]);
+    bytes(" file", target, at[0] > 60000 ? 60000 : at[0]);
     RELEASE(bag);
     RELEASE(frame);
     RELEASE(encoder);
@@ -88,9 +96,27 @@ void entry(void) {
     DWORD kind;
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     wic = factory();
-    save("five", 0x08, 400, 150, 8, 7);
-    save("six", 0x08, 400, 150, 8, 8);
-    save("seven", 0x08, 400, 150, 8, 9);
+    for (dpi_mode = 1; dpi_mode <= 4; dpi_mode++) {
+        save("dpi", 0x0c, 2, 2, 24, 1);
+    }
+    dpi_mode = 0;
+    save("idx8 no palette", 0x04, 5, 3, 8, 1);
+    palette_mode = 256;
+    save("idx8", 0x04, 5, 3, 8, 1);
+    palette_mode = 2;
+    save("idx8 short", 0x04, 5, 3, 8, 1);
+    save("idx1", 0x01, 11, 3, 1, 2);
+    palette_mode = 0x202;
+    save("idx1 alpha", 0x01, 11, 3, 1, 2);
+    palette_mode = 16;
+    save("idx4", 0x03, 7, 3, 4, 1);
+    palette_mode = 4;
+    save("idx2", 0x02, 7, 3, 2, 1);
+    palette_mode = 0;
+    save("gray2", 0x06, 11, 3, 2, 2);
+    save("gray4", 0x07, 11, 3, 4, 1);
+    save("blackwhite", 0x05, 20, 2, 1, 2);
     (void)kind;
+    save("huge noise", 0x0c, 190, 200, 24, 2);
     ExitProcess(42);
 }

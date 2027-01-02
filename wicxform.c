@@ -143,6 +143,7 @@ static void ending(void) {
 
 void entry(void) {
     static const DWORD TURNS[] = {0, 1, 2, 3, 8, 16, 9, 17, 11, 24, 4, 32};
+    static const int middle[] = {4, 2, 16, 8}, upper[] = {0, 0, 24, 8}, lower[] = {0, 8, 24, 8};
         void *source, *gray, *alpha;
     DWORD i;
     out = GetStdHandle(STD_OUTPUT_HANDLE);
@@ -178,6 +179,26 @@ void entry(void) {
     source_written(source, NULL);
     ending();
     turned(0, 0, 0);
+    source_written(source, NULL);
+    ending();
+    turned(8, 0, 0);
+    source_written(source, upper);
+    source_written(source, lower);
+    ending();
+    turned(2, 0, 0);
+    source_written(source, middle);
+    ending();
+    turned(16, 0, 0);
+    source_written(source, middle);
+    ending();
+    turned(8, 24, 16);
+    source_written(source, upper);
+    source_written(source, lower);
+    ending();
+    turned(8, 10, 10);
+    source_written(source, NULL);
+    ending();
+    turned(16, 16, 24);
     source_written(source, NULL);
     ending();
     ExitProcess(42);

@@ -324,17 +324,60 @@ static void palettes(void) {
 }
 
 static void resolutions(void) {
-    static const double dpis[] = {96.0, 72.0, 300.0, 0.0, -10.0, 1.0, 100000000.0, 96.012, 0.01, 0.0254};
+    static const double dpis[] = {96.012, 119.9896, 2540.0, 25.4, 0.0508, 1000000.0127, 100000000.0, 200000000.0, 1e30, -0.0, -0.001, 0.0000001};
     DWORD i;
     start("resolutions");
-    for (i = 0; i < sizeof dpis / sizeof *dpis; i++) {
-        const DWORD *x = (const DWORD *)&dpis[i], *y = (const DWORD *)&dpis[(i + 1) % 10];
+    for (i = 0; i < 12; i++) {
+        const DWORD *x = (const DWORD *)&dpis[i], *y = (const DWORD *)&dpis[i];
         line("dpi", i);
         opened();
         ready(0x0c, 1, 1);
         called(" set", CALL4(frame, F_RESOLUTION, x[0], x[1], y[0], y[1]));
         called(" pixels", write_lines(1, 4, 4));
         finish();
+    }
+}
+
+static void nan_resolution(void) {
+    opened();
+    ready(0x0c, 1, 1);
+    called(" nan", CALL4(frame, F_RESOLUTION, 0, 0x7ff80000, 0, 0x40580000));
+    called(" inf", CALL4(frame, F_RESOLUTION, 0, 0x7ff00000, 0, 0x40580000));
+    called(" pixels", write_lines(1, 4, 4));
+    finish();
+}
+
+static void sizes(void) {
+    static const DWORD sides[][2] = {{1, 1}, {0x10000000, 0x10000000}, {0x40000000, 1}, {1, 0x40000000}, {0x7fffffff, 1}, {0x80000000u, 1}, {1, 0x80000000u}, {0x10000, 0x10000}};
+    DWORD i;
+    GUID format;
+    start("sizes");
+    for (i = 0; i < 8; i++) {
+        line("case", i);
+        opened();
+        CALL1(frame, F_INITIALIZE, bag);
+        SetLastError(MARK);
+        called(" size", CALL2(frame, F_SIZE, sides[i][0], sides[i][1]));
+        format = format_of_code(0x0c);
+        called(" format", CALL1(frame, F_FORMAT, &format));
+        called(" pixels", write_lines(1, 12, 12));
+        closed();
+    }
+}
+
+static void other_palettes(void) {
+    static const DWORD codes[] = {0x05, 0x06, 0x07, 0x08, 0x0b, 0x0f, 0x15, 0x16};
+    DWORD i;
+    start("other-palettes");
+    for (i = 0; i < 8; i++) {
+        void *palette = palette_of(4, 0x00102030u);
+        line("code", codes[i]);
+        opened();
+        ready(codes[i], 3, 2);
+        called(" palette", CALL1(frame, F_PALETTE, palette));
+        called(" pixels", write_lines(2, 32, 64));
+        finish();
+        RELEASE(palette);
     }
 }
 
@@ -694,7 +737,7 @@ static void chunks(DWORD length) {
 
 static void big(DWORD code, DWORD w, DWORD h, DWORD bpp, DWORD step, int dpi, DWORD colors) {
     GUID format = format_of_code(code);
-    DWORD seen, done, stride = (w * bpp + 7) / 8;
+    DWORD done, stride = (w * bpp + 7) / 8;
     static const double d = 96.0;
     const DWORD *x = (const DWORD *)&d;
     void *palette = NULL;
@@ -723,15 +766,9 @@ static void big(DWORD code, DWORD w, DWORD h, DWORD bpp, DWORD step, int dpi, DW
         CALL1(frame, F_PALETTE, palette);
     }
     SetLastError(MARK);
-    seen = 0;
     for (done = 0; done < h; done += step) {
         DWORD lines = h - done < step ? h - done : step;
-        CALL4(frame, F_PIXELS, lines, stride, stride * lines, noise + done * stride);
-        if (position() != seen) {
-            seen = position();
-            line(" after-lines", done + lines);
-            line("  at", seen);
-        }
+        called(" pixels", CALL4(frame, F_PIXELS, lines, stride, stride * lines, noise + done * stride));
     }
     called(" framecommit", CALL0(frame, F_COMMIT));
     called(" commit", CALL0(encoder, ENC_COMMIT));
@@ -749,18 +786,9 @@ void entry(void) {
     for (i = 0; i < sizeof pixels; i++) {
         pixels[i] = (unsigned char)(i * 37 + 11);
     }
-    {
-        DWORD seed = 7;
-        for (i = 0; i < sizeof noise; i++) {
-            seed = seed * 1103515245u + 12345u;
-            noise[i] = (unsigned char)(seed >> 16);
-        }
-    }
-    big(0x0c, 128, 170, 24, 1, 0, 0);
-    big(0x0c, 128, 169, 24, 1, 0, 0);
-    big(0x0c, 128, 171, 24, 1, 0, 0);
-    big(0x0c, 190, 400, 24, 1, 0, 0);
-    big(0x08, 600, 400, 8, 1, 0, 0);
-    big(0x04, 600, 400, 8, 1, 1, 32);
+    resolutions();
+    nan_resolution();
+    sizes();
+    other_palettes();
     ExitProcess(42);
 }

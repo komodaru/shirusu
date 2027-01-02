@@ -115,8 +115,6 @@ static void start(const char *name) {
     put("\r\n");
 }
 
-static unsigned char samples[1024];
-
 static const GUID GIF = {0x1f8a5601, 0x7d4d, 0x4cbd, {0x9c, 0x82, 0x1b, 0xc8, 0xd4, 0xee, 0xb9, 0xa5}};
 static const DWORD COLORS[] = {0xff000000, 0xffff0000, 0xff00ff00, 0xff0000ff, 0xffffffff, 0x00123456, 0xff808080, 0x80abcdef};
 
@@ -144,13 +142,13 @@ static void *made_palette(const DWORD *colors, DWORD count) {
     return palette;
 }
 
-static unsigned char samples[8192];
+static unsigned char wide[8192];
 
 static void *source_of(DWORD code, DWORD w, DWORD h, DWORD bits, void *palette) {
     GUID format = format_of_code(code);
     DWORD stride = (w * bits + 7) / 8;
     void *made = NULL;
-    CALL7(wic, 20, w, h, &format, stride, stride * h, samples, &made);
+    CALL7(wic, 20, w, h, &format, stride, stride * h, wide, &made);
     if (palette != NULL) {
         CALL1(made, IBITMAP_PALETTE, palette);
     }
@@ -177,16 +175,16 @@ static void colors_in(DWORD step, DWORD n) {
     DWORD i;
     for (i = 0; i < 2048; i++) {
         DWORD c = (i % n) * step;
-        samples[3 * i] = (unsigned char)c;
-        samples[3 * i + 1] = (unsigned char)(c >> 8);
-        samples[3 * i + 2] = (unsigned char)(c >> 16);
+        wide[3 * i] = (unsigned char)c;
+        wide[3 * i + 1] = (unsigned char)(c >> 8);
+        wide[3 * i + 2] = (unsigned char)(c >> 16);
     }
 }
 
 static void bytes_in(DWORD step) {
     DWORD i;
-    for (i = 0; i < sizeof samples; i++) {
-        samples[i] = (unsigned char)(i * step);
+    for (i = 0; i < sizeof wide; i++) {
+        wide[i] = (unsigned char)(i * step);
     }
 }
 

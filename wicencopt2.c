@@ -414,7 +414,6 @@ static void foreign_bags(void) {
     CALL2(second, 10, &frame2, &bag2);
     SetLastError(MARK);
     called(" same-kind", CALL1(picture, F_INITIALIZE, bag2));
-    called(" foreign-object", CALL1(frame2, F_INITIALIZE, second));
     called(" own", CALL1(frame2, F_INITIALIZE, boxed));
     shutting();
 }

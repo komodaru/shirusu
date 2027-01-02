@@ -150,70 +150,81 @@ static void framed(DWORD set, DWORD code, DWORD fw, DWORD fh) {
 
 
 static const GUID GIF = {0x1f8a5601, 0x7d4d, 0x4cbd, {0x9c, 0x82, 0x1b, 0xc8, 0xd4, 0xee, 0xb9, 0xa5}};
-static const DWORD COLORS[] = {0xff000000, 0xffff0000, 0xff00ff00, 0xff0000ff, 0xffffffff, 0x00123456, 0xff808080, 0x80abcdef};
+static const DWORD COLORS_[] = {0xff000000, 0xffff0000, 0xff00ff00, 0xff0000ff, 0xffffffff, 0x00123456, 0xff808080, 0x80abcdef};
 
-static void *palette_of(DWORD count) {
+
+
+
+static DWORD many[256];
+
+static void *colors_of(const DWORD *colors, DWORD count) {
     void *palette = NULL;
     CALL1(wic, NEW_PALETTE_SLOT, &palette);
-    CALL2(palette, 4, COLORS, count);
+    CALL2(palette, 4, colors, count);
     return palette;
 }
 
-static void format_told(DWORD code) {
-    GUID format = format_of_code(code);
-    called(" format", CALL1(frame, F_FORMAT, &format));
-    line(" chosen", format.data4[7]);
-}
-
-/* 大きさ w x h、値 (i * step) % colors の絵を一度に書く。 */
-static void drawn(const char *name, DWORD w, DWORD h, DWORD colors, DWORD global, DWORD local, DWORD step) {
-    void *palette = colors ? palette_of(colors) : NULL;
-    DWORD i;
-    container = &GIF;
-    start(name);
+static void frame_in(DWORD w, DWORD h, DWORD colors, void *local, DWORD seed, DWORD parts) {
+    DWORD i, at = 0;
     for (i = 0; i < w * h; i++) {
-        pixels[i] = (unsigned char)((i * step / 3) % (colors ? colors : 256));
-    }
-    opened();
-    if (global) {
-        called(" global", CALL1(encoder, ENC_PALETTE, palette));
+        seed = seed * 1103515245 + 12345;
+        pixels[i] = (unsigned char)((seed >> 16) % colors);
     }
     called(" initialize", CALL1(frame, F_INITIALIZE, bag));
     called(" size", CALL2(frame, F_SIZE, w, h));
-    format_told(0x04);
-    if (local) {
-        called(" palette", CALL1(frame, F_PALETTE, palette));
+    if (local != NULL) {
+        called(" palette", CALL1(frame, F_PALETTE, local));
     }
-    called(" pixels", CALL4(frame, F_PIXELS, h, w, w * h, pixels));
-    finish();
-    if (palette != NULL) {
-        RELEASE(palette);
+    for (i = 0; i < parts; i++) {
+        DWORD lines = h / parts;
+        called(" pixels", CALL4(frame, F_PIXELS, lines, w, w * lines, pixels + at));
+        at += w * lines;
     }
+    called(" framecommit", CALL0(frame, F_COMMIT));
+}
+
+static void run_frames(const char *name, DWORD w, DWORD h, DWORD colors, void *global, void *first, void *second, DWORD parts) {
+    container = &GIF;
+    start(name);
+    opened();
+    if (global != NULL) {
+        called(" global", CALL1(encoder, ENC_PALETTE, global));
+    }
+    frame_in(w, h, colors, first, 1, parts);
+    if (second != NULL) {
+        RELEASE(bag);
+        RELEASE(frame);
+        CALL2(encoder, ENC_FRAME, &frame, &bag);
+        SetLastError(MARK);
+        frame_in(w, h, colors, second, 2, parts);
+    }
+    called(" commit", CALL0(encoder, ENC_COMMIT));
+    file();
+    closed();
 }
 
 void entry(void) {
-    static const DWORD CODES[] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x08, 0x0c, 0x0f};
+    void *four, *three, *sixteen, *all, *clear;
+    static const DWORD CLEAR[] = {0x00000000, 0x00ff0000, 0xff0000ff};
     DWORD i;
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     wic = factory();
-    container = &GIF;
-    start("formats");
-    opened();
-    CALL1(frame, F_INITIALIZE, bag);
-    for (i = 0; i < 8; i++) {
-        line("asked", CODES[i]);
-        format_told(CODES[i]);
+    for (i = 0; i < 256; i++) {
+        many[i] = 0xff000000 | (i * 0x010203);
     }
-    closed();
-    drawn("local4", 5, 3, 4, 0, 1, 5);
-    drawn("local5", 5, 3, 5, 0, 1, 5);
-    drawn("local2", 5, 3, 2, 0, 1, 5);
-    drawn("local8", 5, 3, 8, 0, 1, 5);
-    drawn("global", 5, 3, 4, 1, 0, 5);
-    drawn("both", 5, 3, 4, 1, 1, 5);
-    drawn("none", 5, 3, 0, 0, 0, 5);
-    drawn("flat", 64, 32, 4, 0, 1, 0);
-    drawn("long", 64, 64, 8, 0, 1, 7);
+    four = colors_of(COLORS_, 4);
+    three = colors_of(COLORS_ + 1, 3);
+    sixteen = colors_of(many, 16);
+    all = colors_of(many, 256);
+    clear = colors_of(CLEAR, 3);
+    run_frames("other-local", 5, 4, 3, four, three, NULL, 1);
+    run_frames("two", 5, 4, 3, NULL, four, three, 1);
+    run_frames("two-global", 5, 4, 4, four, NULL, four, 1);
+    run_frames("halves", 16, 8, 16, NULL, sixteen, NULL, 2);
+    run_frames("one-wide", 1, 1, 4, NULL, four, NULL, 1);
+    run_frames("two-clear", 4, 2, 3, NULL, clear, NULL, 1);
+    run_frames("sixteen", 40, 20, 16, NULL, sixteen, NULL, 1);
+    run_frames("full", 96, 85, 256, NULL, all, NULL, 1);
     RELEASE(wic);
     ExitProcess(42);
 }

@@ -173,6 +173,7 @@ static unsigned char img[64 * 64 * 4];
 
 static unsigned char img[64 * 64 * 4];
 
+typedef unsigned short wchar_t;
 typedef struct { DWORD type; unsigned short vt, cf; DWORD hint; wchar_t *name; BYTE clsid[16]; } OPTION;
 typedef struct { unsigned short vt, r1, r2, r3; DWORD value, high; } VAR;
 

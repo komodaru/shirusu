@@ -187,83 +187,74 @@ void entry(void) {
     for (i = 0; i < sizeof wide; i++) {
         wide[i] = (unsigned char)(i * 20);
     }
-    begin("empty-str", &writer);
-    set(writer, " c", L"/com/TextEntry", 30, (DWORD)"", 0);
+    begin("good-broken", &writer);
+    set(writer, " a", L"/com/TextEntry", 30, (DWORD)"a", 0);
+    set(writer, " b", L"/[1]com/TextEntry", 31, (DWORD)L"b", 0);
     one_frame();
     finish();
-    begin("high", &writer);
-    set(writer, " c", L"/com/TextEntry", 30, (DWORD)"\xe9\x82\xa0", 0);
+    begin("broken-good", &writer);
+    set(writer, " a", L"/com/TextEntry", 31, (DWORD)L"a", 0);
+    set(writer, " b", L"/[1]com/TextEntry", 30, (DWORD)"b", 0);
     one_frame();
     finish();
-    begin("lpwstr-ascii", &writer);
-    set(writer, " c", L"/com/TextEntry", 31, (DWORD)L"abc", 0);
-    one_frame();
-    finish();
-    begin("lpwstr-then-good", &writer);
-    set(writer, " c", L"/com/TextEntry", 31, (DWORD)L"abc", 0);
-    set(writer, " d", L"/com/TextEntry", 30, (DWORD)"ok", 0);
-    one_frame();
-    finish();
-    begin("good-then-lpwstr", &writer);
-    set(writer, " d", L"/com/TextEntry", 30, (DWORD)"ok", 0);
-    set(writer, " c", L"/com/TextEntry", 31, (DWORD)L"abc", 0);
-    one_frame();
-    finish();
-    begin("wrong-then-good", &writer);
-    set(writer, " c", L"/com/TextEntry", 18, 3, 0);
-    set(writer, " d", L"/com/TextEntry", 30, (DWORD)"ok", 0);
-    one_frame();
-    finish();
-    begin("bstr", &writer);
-    set(writer, " c", L"/com/TextEntry", 8, (DWORD)L"abc", 0);
-    one_frame();
-    finish();
-    begin("null", &writer);
+    begin("broken-replaced", &writer);
+    set(writer, " a", L"/com/TextEntry", 30, (DWORD)"a", 0);
+    set(writer, " b", L"/com/TextEntry", 0, 0, 0);
     set(writer, " c", L"/com/TextEntry", 30, 0, 0);
     one_frame();
     finish();
-    begin("name-unknown", &writer);
-    set(writer, " c", L"/com/Nothing", 30, (DWORD)"x", 0);
+    begin("emptyname", &writer);
+    set(writer, " a", L"/com/", 30, (DWORD)"a", 0);
     one_frame();
     finish();
-    begin("name-unknown-then", &writer);
-    set(writer, " c", L"/com/Nothing", 30, (DWORD)"x", 0);
-    set(writer, " d", L"/com/TextEntry", 30, (DWORD)"ok", 0);
+    begin("deep", &writer);
+    set(writer, " a", L"/com/TextEntry/x", 30, (DWORD)"a", 0);
     one_frame();
     finish();
-    begin("block-only", &writer);
-    set(writer, " c", L"/com", 30, (DWORD)"x", 0);
+    begin("gray", &writer);
+    set(writer, " a", L"/com/TextEntry", 30, (DWORD)"g", 0);
+    {
+        GUID gray = format_of_code(0x08);
+        CALL2(frame, F_SIZE, 2, 2);
+        CALL1(frame, F_FORMAT, &gray);
+        called(" pixels", CALL4(frame, 10, 2, 2, 4, wide));
+    }
+    finish();
+    begin("cmyk", &writer);
+    set(writer, " a", L"/com/TextEntry", 30, (DWORD)"c", 0);
+    {
+        GUID cmyk = format_of_code(0x1c);
+        CALL2(frame, F_SIZE, 2, 2);
+        CALL1(frame, F_FORMAT, &cmyk);
+        called(" pixels", CALL4(frame, 10, 2, 8, 16, wide));
+    }
+    finish();
+    begin("two-writes", &writer);
+    {
+        GUID bgr = format_of_code(0x0c);
+        CALL2(frame, F_SIZE, 2, 32);
+        CALL1(frame, F_FORMAT, &bgr);
+        called(" pixels", CALL4(frame, 10, 16, 6, 96, wide));
+        set(writer, " c", L"/com/TextEntry", 30, (DWORD)"mid", 0);
+        called(" pixels", CALL4(frame, 10, 16, 6, 96, wide));
+    }
+    finish();
+    plain("suppress");
+    {
+        OPTION option = {0};
+        VAR v = {0};
+        option.type = 1;
+        option.name = L"SuppressApp0";
+        v.vt = 11;
+        v.lo = 0xffff;
+        called(" write", CALL3(bag, 4, 1, &option, &v));
+    }
+    called(" initialize", CALL1(frame, F_INITIALIZE, bag));
+    called(" get", CALL1(frame, 13, &writer));
+    set(writer, " a", L"/com/TextEntry", 30, (DWORD)"s", 0);
     one_frame();
     finish();
-    begin("lower", &writer);
-    set(writer, " c", L"/com/textentry", 30, (DWORD)"lc", 0);
-    set(writer, " d", L"/COM/TEXTENTRY", 30, (DWORD)"uc", 0);
-    one_frame();
-    finish();
-    begin("skip", &writer);
-    set(writer, " c", L"/[1]com/TextEntry", 30, (DWORD)"x", 0);
-    one_frame();
-    finish();
-    begin("ifd-com", &writer);
-    set(writer, " i", L"/app1/ifd/{ushort=274}", 18, 6, 0);
-    set(writer, " c", L"/com/TextEntry", 30, (DWORD)"after", 0);
-    one_frame();
-    finish();
-    begin("com-ifd", &writer);
-    set(writer, " c", L"/com/TextEntry", 30, (DWORD)"first", 0);
-    set(writer, " i", L"/app1/ifd/{ushort=274}", 18, 6, 0);
-    one_frame();
-    finish();
-    begin("after-pixels", &writer);
-    one_frame();
-    set(writer, " c", L"/com/TextEntry", 30, (DWORD)"late", 0);
-    finish();
-    begin("twice", &writer);
-    set(writer, " c", L"/com/TextEntry", 30, (DWORD)"one", 0);
-    one_frame();
-    set(writer, " d", L"/com/TextEntry", 30, (DWORD)"two", 0);
-    finish();
-    for (i = 0; i < 65533; i++) {
+    for (i = 0; i < 65532; i++) {
         big[i] = 'a';
     }
     begin("max", &writer);
@@ -273,16 +264,10 @@ void entry(void) {
     called(" commit", CALL0(encoder, ENC_COMMIT));
     bytes(" head", target, 32);
     closed();
-    big[65533] = 'a';
+    big[65532] = 'a';
     begin("over", &writer);
     set(writer, " c", L"/com/TextEntry", 30, (DWORD)big, 0);
     one_frame();
-    called(" framecommit", CALL0(frame, F_COMMIT));
-    called(" commit", CALL0(encoder, ENC_COMMIT));
-    bytes(" head", target, 32);
-    closed();
-    begin("nopixels", &writer);
-    set(writer, " c", L"/com/TextEntry", 30, (DWORD)"x", 0);
     finish();
     RELEASE(wic);
     ExitProcess(42);

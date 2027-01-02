@@ -109,7 +109,7 @@ static unsigned char out8[1024];
 
 static void written_from(const char *name, DWORD code, DWORD bits, DWORD w, DWORD h, void *source_palette, void *global, void *local) {
     void *source = source_of(code, w, h, bits, source_palette);
-    static const DWORD DITHERS[] = {0, 4};
+    static const DWORD DITHERS[] = {0, 8};
     GUID index8 = format_of_code(0x04);
     DWORD i;
     start(name);

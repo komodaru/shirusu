@@ -147,94 +147,47 @@ static void framed(DWORD set, DWORD code, DWORD fw, DWORD fh) {
     SetLastError(MARK);
 }
 
-#define NEW_PALETTE 9
 static const DWORD COLORS[] = {0xff000000, 0xffff0000, 0xff00ff00, 0xff0000ff, 0xffffffff, 0x80123456, 0xff808080, 0x00abcdef,
                                0xff102030, 0xff405060, 0xff708090, 0xffa0b0c0, 0xffd0e0f0, 0xff010203, 0xfffefdfc, 0xff7f7f7f};
 static const DWORD OPAQUE_COLORS[] = {0xff000000, 0xffff0000, 0xff00ff00, 0xff0000ff};
 
-static void *indexed(DWORD code, DWORD bits, const DWORD *colors, DWORD count) {
-    void *source = bitmap_of(code, 5, 3, bits), *palette = NULL;
-    CALL1(wic, NEW_PALETTE, &palette);
-    CALL2(palette, 4, colors, count);
-    CALL1(source, 9, palette);
-    RELEASE(palette);
-    return source;
-}
-
-static void *palette_of(const DWORD *colors, DWORD count) {
-    void *palette = NULL;
-    CALL1(wic, NEW_PALETTE, &palette);
-    CALL2(palette, 4, colors, count);
-    return palette;
-}
-
-static void run(const char *name, void *source, DWORD which, DWORD code, void *palette) {
+static void run(const char *name, void *source, DWORD which, DWORD code) {
     static const GUID *const CONTAINERS[] = {&BMP, &PNG, &JPG};
     container = CONTAINERS[which];
     start(name);
     line("container", which);
     line("to", code);
     framed(code == 0 ? 0 : 2, code, 0, 0);
-    if (palette != NULL) {
-        called(" palette", CALL1(frame, F_PALETTE, palette));
-    }
     source_written(source, NULL);
     finish();
 }
 
-static const DWORD GRAYS[] = {0xff000000, 0xff404040, 0xff808080, 0xffffffff};
-static const DWORD MIXED[] = {0xff112233, 0x80445566, 0x00778899, 0xffaabbcc};
-
-/* 源の絵の番号は 0 から 3 で、`high` なら上の方の番号も混ぜる。 */
-static void numbered(int high) {
-    DWORD i;
-    for (i = 0; i < sizeof samples; i++) {
-        samples[i] = (unsigned char)(high ? i * 53 + 7 : (i * 7 + i / 3) & 3);
-    }
-}
-
-static void every(const char *name, void *source, DWORD own) {
-    DWORD i;
-    for (i = 0; i < 3; i++) {
-        run(name, source, i, 0, NULL);
-    }
+static void every(const char *name, DWORD code, DWORD bits) {
+    static const DWORD TARGETS[] = {0, 0x0c, 0x0f, 0x08, 0x05};
+    void *source = bitmap_of(code, 5, 3, bits);
+    DWORD i, j;
     for (i = 0; i < 2; i++) {
-        run(name, source, i, 0x0c, NULL);
-        run(name, source, i, 0x0f, NULL);
-        run(name, source, i, own, NULL);
+        for (j = 0; j < sizeof TARGETS / sizeof *TARGETS; j++) {
+            run(name, source, i, TARGETS[j]);
+        }
     }
+    run(name, source, 2, 0);
+    run(name, source, 2, 0x0c);
+    RELEASE(source);
 }
 
 void entry(void) {
-    void *source, *other;
+    DWORD i;
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     wic = factory();
-    numbered(0);
-    source = indexed(0x04, 8, MIXED, 4);
-    every("idx8", source, 0x04);
-    other = palette_of(GRAYS, 4);
-    run("set", source, 0, 0, other);
-    run("set", source, 1, 0, other);
-    RELEASE(other);
-    RELEASE(source);
-    source = indexed(0x04, 8, GRAYS, 4);
-    every("gray", source, 0x04);
-    RELEASE(source);
-    numbered(1);
-    source = indexed(0x04, 8, MIXED, 4);
-    every("beyond", source, 0x04);
-    RELEASE(source);
-    source = indexed(0x03, 4, MIXED, 4);
-    every("idx4", source, 0x03);
-    RELEASE(source);
-    source = indexed(0x01, 1, MIXED, 2);
-    every("idx1", source, 0x01);
-    RELEASE(source);
-    source = indexed(0x02, 2, MIXED, 3);
-    run("idx2", source, 1, 0, NULL);
-    run("idx2", source, 1, 0x0c, NULL);
-    run("idx2", source, 2, 0, NULL);
-    RELEASE(source);
+    for (i = 0; i < sizeof samples; i++) {
+        samples[i] = (unsigned char)(i * 53 + 7);
+    }
+    every("black-white", 0x05, 1);
+    every("gray2", 0x06, 2);
+    every("gray4", 0x07, 4);
+    every("gray8", 0x08, 8);
+    every("gray16", 0x0b, 16);
     RELEASE(wic);
     ExitProcess(42);
 }

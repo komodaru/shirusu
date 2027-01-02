@@ -162,40 +162,72 @@ static void *indexed(DWORD code, DWORD bits, const DWORD *colors, DWORD count) {
     return source;
 }
 
-static void one(const char *name, DWORD code, DWORD bits, const DWORD *colors, DWORD count) {
-    static const GUID *const CONTAINERS[] = {&BMP, &PNG, &JPG};
-    void *source = indexed(code, bits, colors, count);
-    DWORD i;
-    for (i = 0; i < 3; i++) {
-        container = CONTAINERS[i];
-        start(name);
-        line("container", i);
-        framed(0, 0, 0, 0);
-        source_written(source, NULL);
-        finish();
-        start(name);
-        framed(2, 0x0c, 0, 0);
-        source_written(source, NULL);
-        finish();
-        start(name);
-        framed(2, code, 0, 0);
-        source_written(source, NULL);
-        finish();
-    }
-    RELEASE(source);
+static void *palette_of(const DWORD *colors, DWORD count) {
+    void *palette = NULL;
+    CALL1(wic, NEW_PALETTE, &palette);
+    CALL2(palette, 4, colors, count);
+    return palette;
 }
 
+static void run(const char *name, void *source, DWORD which, DWORD code, void *palette) {
+    static const GUID *const CONTAINERS[] = {&BMP, &PNG, &JPG};
+    container = CONTAINERS[which];
+    start(name);
+    line("container", which);
+    line("to", code);
+    framed(code == 0 ? 0 : 2, code, 0, 0);
+    if (palette != NULL) {
+        called(" palette", CALL1(frame, F_PALETTE, palette));
+    }
+    source_written(source, NULL);
+    finish();
+}
+
+static const DWORD GRAYS[] = {0xff000000, 0xff404040, 0xff808080, 0xffffffff};
+static const DWORD MIXED[] = {0xff112233, 0x80445566, 0x00778899, 0xffaabbcc};
+
 void entry(void) {
-    DWORD i;
+    DWORD i, n;
+    void *source, *other;
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     wic = factory();
     for (i = 0; i < sizeof samples; i++) {
         samples[i] = (unsigned char)(i * 53 + 7);
     }
-    one("idx8", 0x04, 8, COLORS, 16);
-    one("idx4", 0x03, 4, COLORS, 16);
-    one("idx2", 0x02, 2, OPAQUE_COLORS, 4);
-    one("idx1", 0x01, 1, OPAQUE_COLORS, 2);
+    for (n = 1; n <= 4; n++) {
+        source = indexed(0x02, 2, MIXED, n);
+        run("idx2", source, 0, 0, NULL);
+        run("idx2", source, 1, 0x03, NULL);
+        RELEASE(source);
+    }
+    source = indexed(0x01, 1, MIXED, 2);
+    run("idx1", source, 0, 0x03, NULL);
+    run("idx1", source, 0, 0x04, NULL);
+    run("idx1", source, 1, 0x04, NULL);
+    RELEASE(source);
+    for (i = 0; i < sizeof samples; i++) {
+        samples[i] = (unsigned char)((i * 7 + i / 3) & 3);
+    }
+    source = indexed(0x04, 8, MIXED, 4);
+    run("low8", source, 0, 0, NULL);
+    run("low8", source, 0, 0x0c, NULL);
+    run("low8", source, 0, 0x0f, NULL);
+    run("low8", source, 0, 0x03, NULL);
+    run("low8", source, 1, 0x0c, NULL);
+    run("low8", source, 1, 0x0f, NULL);
+    run("low8", source, 1, 0x03, NULL);
+    run("low8", source, 1, 0x02, NULL);
+    run("low8", source, 2, 0, NULL);
+    other = palette_of(GRAYS, 4);
+    run("set", source, 0, 0, other);
+    run("set", source, 1, 0, other);
+    RELEASE(other);
+    RELEASE(source);
+    source = indexed(0x04, 8, GRAYS, 4);
+    run("gray", source, 0, 0, NULL);
+    run("gray", source, 1, 0, NULL);
+    run("gray", source, 2, 0, NULL);
+    RELEASE(source);
     RELEASE(wic);
     ExitProcess(42);
 }

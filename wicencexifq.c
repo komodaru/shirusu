@@ -432,10 +432,6 @@ void entry(void) {
     set(writer, " a", L"/app1/ifd/exif/{ushort=1}", 11, 0, 0);
     one_frame();
     head_only();
-    for (i = 0; i < 65500; i++) {
-        big[i] = 'a';
-    }
-    big[65500] = 0;
     begin("n0", &writer);
     set(writer, " v", L"/app1/ifd/abc", 18, 1, 0);
     one_frame();

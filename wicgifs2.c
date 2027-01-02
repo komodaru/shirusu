@@ -66,50 +66,6 @@ static const GUID PNG = {0x1b7cfaf4, 0x713f, 0x473c, {0xbb, 0xcd, 0x61, 0x37, 0x
 static const GUID JPG = {0x19e4a5aa, 0x5662, 0x4fc5, {0xa0, 0xc0, 0x17, 0x58, 0x02, 0x8e, 0x10, 0x57}};
 static const GUID *container = &BMP;
 
-static void clear(void) {
-    fill(target, 0xee, sizeof target);
-}
-
-/* 流れ・エンコーダー・枠を作る。枠は初期化の前。 */
-static void opened(void) {
-    stream = encoder = frame = bag = NULL;
-    clear();
-    CALL1(wic, NEW_STREAM, &stream);
-    CALL2(stream, STREAM_FROM_MEMORY, target, sizeof target);
-    CALL3(wic, ENCODER, container, NULL, &encoder);
-    CALL2(encoder, ENC_INITIALIZE, stream, 2);
-    CALL2(encoder, ENC_FRAME, &frame, &bag);
-    SetLastError(MARK);
-}
-
-static void closed(void) {
-    if (bag != NULL) {
-        RELEASE(bag);
-    }
-    if (frame != NULL) {
-        RELEASE(frame);
-    }
-    if (encoder != NULL) {
-        RELEASE(encoder);
-    }
-    if (stream != NULL) {
-        RELEASE(stream);
-    }
-    stream = encoder = frame = bag = NULL;
-}
-
-static void file(void) {
-    DWORD end = position();
-    bytes(" file", target, end < sizeof target ? end : 0);
-}
-
-static void finish(void) {
-    called(" framecommit", CALL0(frame, F_COMMIT));
-    called(" commit", CALL0(encoder, ENC_COMMIT));
-    file();
-    closed();
-}
-
 static void start(const char *name) {
     put(name);
     put("\r\n");
@@ -128,12 +84,6 @@ static void *palette_of(DWORD count) {
 typedef unsigned short wchar_t;
 typedef struct { DWORD type; unsigned short vt, cf; DWORD hint; wchar_t *name; BYTE clsid[16]; } OPTION;
 IMPORT void WINAPI CoTaskMemFree(void *memory);
-
-static void plain(const char *name) {
-    start(name);
-    container = &GIF;
-    opened();
-}
 
 static void *made_palette(const DWORD *colors, DWORD count) {
     void *palette = NULL;
@@ -155,18 +105,24 @@ static void *source_of(DWORD code, DWORD w, DWORD h, DWORD bits, void *palette) 
     return made;
 }
 
+static DWORD got[256];
+
 static void written_from(const char *name, DWORD code, DWORD bits, DWORD w, DWORD h, void *source_palette, void *global, void *local) {
     void *source = source_of(code, w, h, bits, source_palette);
-    plain(name);
-    if (global != NULL) {
-        called(" global", CALL1(encoder, ENC_PALETTE, global));
+    DWORD transparent;
+    (void)global;
+    (void)local;
+    start(name);
+    for (transparent = 0; transparent < 2; transparent++) {
+        void *palette = NULL;
+        DWORD count = 0;
+        CALL1(wic, NEW_PALETTE_SLOT, &palette);
+        line("transparent", transparent);
+        called(" from", CALL3(palette, 5, source, 256, transparent));
+        CALL3(palette, 9, 256, got, &count);
+        bytes(" colors", (const unsigned char *)got, count * 4);
+        RELEASE(palette);
     }
-    called(" initialize", CALL1(frame, F_INITIALIZE, bag));
-    if (local != NULL) {
-        called(" palette", CALL1(frame, F_PALETTE, local));
-    }
-    called(" source", CALL2(frame, F_SOURCE, source, NULL));
-    finish();
     RELEASE(source);
 }
 

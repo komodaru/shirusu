@@ -193,5 +193,7 @@ void entry(void) {
     small_room(0x8000, 100);
     small_room(0x18000, 100);
     small_room(0x30000, 100);
+    small_room(0x8000, 50);
+    small_room(0x8000, 80);
     ExitProcess(42);
 }

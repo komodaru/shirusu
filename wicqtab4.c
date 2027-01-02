@@ -182,88 +182,92 @@ static void tabled(const wchar_t *name, DWORD vt, DWORD element, const void *val
 }
 
 
-static void seen(const wchar_t *name) {
-    OPTION asked = {0};
-    VAR value = {0};
-    HRESULT error = 0;
-    ARRAY *got;
-    asked.name = name;
-    called(" read", CALL5(boxed, 3, 1, &asked, NULL, &value, &error));
-    line("  vt", value.vt);
-    if (value.vt != 0) {
-        got = (ARRAY *)value.value;
-        line("  pointer", got != 0);
-        if (got == 0) {
-            return;
+static const unsigned char dc_counts[16] = {0, 2, 3, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0};
+static const unsigned char ac_counts[16] = {0, 2, 1, 3, 3, 2, 4, 3, 5, 5, 4, 4, 0, 0, 1, 0x7d};
+
+static void filled(DWORD counted, const unsigned char *counts, DWORD values) {
+    DWORD i, n = 0, run, size;
+    for (i = 0; i < 300; i++) {
+        hv[i] = 0;
+    }
+    for (i = 0; i < counted; i++) {
+        hv[i] = counts[i];
+    }
+    if (values == 12) {
+        for (i = 0; i < 12; i++) {
+            hv[counted + i] = (unsigned char)(11 - i);
         }
-        line("  dims", got->dims);
-        line("  features", got->features);
-        line("  element", got->element);
-        line("  locks", got->locks);
-        line("  count", got->count);
-        line("  lower", got->lower);
-        line("  same", got == 0 ? 2 : got->data == (void *)tv);
-        line("  first", ((DWORD *)got->data)[0]);
+        return;
+    }
+    for (run = 0; run < 16; run++) {
+        for (size = 0; size < 11; size++) {
+            if (size != 0 || run == 0 || run == 15) {
+                hv[counted + n++] = (unsigned char)((run << 4) | size);
+            }
+        }
     }
 }
 
-static void kept(DWORD change) {
-    static ARRAY array;
-    OPTION options[1] = {{0}};
-    VAR written[1] = {{0}};
-    GUID format = format_of_code(0x0c);
+static void dc(DWORD total, DWORD first, DWORD top) {
     DWORD i;
-    for (i = 0; i < 64; i++) {
-        tv[i] = i + 1;
+    for (i = 0; i < 300; i++) {
+        hv[i] = 0;
     }
-    array.dims = 1;
-    array.element = 4;
-    array.data = tv;
-    array.count = 64;
-    options[0].name = L"Luminance";
-    written[0].vt = 0x2003;
-    written[0].value = (DWORD)&array;
-    for (i = 0; i < sizeof target; i++) {
-        target[i] = 0;
+    hv[0] = (unsigned char)first;
+    for (i = 1; i < 16 && total; i++) {
+        DWORD n = i < 4 ? 2 : 1;
+        if (n > total) {
+            n = total;
+        }
+        if (i < 12) {
+            hv[i] = (unsigned char)n;
+        }
+        total -= n;
     }
-    line("table", change);
-    line(" count", 0);
-    line(" code", 0x0c);
-    opening(&JPEG_C);
-    SetLastError(MARK);
-    called(" write", CALL3(boxed, 4, 1, options, written));
-    if (change == 1) {
-        tv[0] = 200;
-        array.count = 3;
+    for (i = 0; i < 12; i++) {
+        hv[12 + i] = (unsigned char)i;
     }
-    if (change == 2) {
-        written[0].vt = 0;
-        written[0].value = 0;
-        called(" clear", CALL3(boxed, 4, 1, options, written));
+    if (top) {
+        hv[23] = (unsigned char)top;
     }
-    if (change == 3) {
-        written[0].value = 0;
-        called(" null", CALL3(boxed, 4, 1, options, written));
-    }
-    seen(L"Luminance");
-    called(" init", CALL1(picture, F_INITIALIZE, boxed));
-    if (change == 4) {
-        tv[0] = 200;
-    }
-    CALL2(picture, F_SIZE, 8, 8);
-    CALL1(picture, F_FORMAT, &format);
-    called(" pixels", CALL4(picture, F_PIXELS, 8, 24, 192, img));
-    called(" frame", CALL0(picture, F_COMMIT));
-    CALL0(made, 11);
-    line(" length", where());
-    bytes(" file", target, where() < 4096 ? where() : 0);
-    shutting();
 }
 
 void entry(void) {
+    int i;
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     wic = factory();
-    kept(3);
-    kept(4);
+    for (i = 0; i < 130; i++) {
+        tv[i] = i + 1;
+    }
+    tv[0] = 0;
+    tv[1] = 300;
+    tv[2] = -1;
+    tv[3] = 70000;
+    tv[4] = 40000;
+    tabled(L"Luminance", 0x2003, 4, tv, 64, 0.9f, 0x0c, 0);
+    tabled(L"Luminance", 0x2003, 4, tv, 64, 0.5f, 0x0c, 0);
+    dc(12, 0, 0);
+    tabled(L"JpegLumaDcHuffmanTable", 0x2011, 1, hv, 24, -1, 0x0c, 0);
+    tabled(L"JpegLumaDcHuffmanTable", 0x2011, 1, hv, 23, -1, 0x0c, 0);
+    dc(12, 3, 0);
+    tabled(L"JpegLumaDcHuffmanTable", 0x2011, 1, hv, 24, -1, 0x0c, 0);
+    dc(12, 2, 0);
+    tabled(L"JpegLumaDcHuffmanTable", 0x2011, 1, hv, 24, -1, 0x0c, 0);
+    dc(12, 0, 16);
+    tabled(L"JpegLumaDcHuffmanTable", 0x2011, 1, hv, 24, -1, 0x0c, 0);
+    dc(12, 0, 200);
+    tabled(L"JpegChromaDcHuffmanTable", 0x2011, 1, hv, 24, -1, 0x08, 0);
+    dc(12, 1, 0);
+    tabled(L"JpegLumaDcHuffmanTable", 0x2011, 1, hv, 24, -1, 0x0c, 0);
+    filled(16, ac_counts, 162);
+    tabled(L"JpegLumaAcHuffmanTable", 0x2011, 1, hv, 177, -1, 0x0c, 0);
+    hv[15] = 0x7e;
+    tabled(L"JpegLumaAcHuffmanTable", 0x2011, 1, hv, 178, -1, 0x0c, 0);
+    hv[15] = 0x10;
+    tabled(L"JpegLumaAcHuffmanTable", 0x2011, 1, hv, 178, -1, 0x0c, 0);
+    for (i = 0; i < 300; i++) {
+        hv[i] = 0;
+    }
+    tabled(L"JpegLumaAcHuffmanTable", 0x2011, 1, hv, 178, -1, 0x0c, 0);
     ExitProcess(42);
 }

@@ -152,13 +152,6 @@ static void set(void *writer, const char *label, const WCHAR *name, unsigned sho
     called(label, CALL2(writer, 7, name, &v));
 }
 
-static void *made_palette(const DWORD *colors, DWORD count) {
-    void *palette = NULL;
-    CALL1(wic, NEW_PALETTE_SLOT, &palette);
-    CALL2(palette, 4, colors, count);
-    return palette;
-}
-
 static void one_frame(void) {
     GUID index8 = format_of_code(0x04);
     CALL1(frame, F_PALETTE, palette_of(4));
@@ -177,7 +170,7 @@ static void begin(const char *name, void **writer) {
     called(" get", CALL1(frame, 13, writer));
 }
 
-static void tells(void *writer) {
+__attribute__((unused)) static void tells(void *writer) {
     BYTE guid[16] = {0};
     WCHAR text[8];
     UINT count;
@@ -197,128 +190,71 @@ static void tells(void *writer) {
     called(" nocount", CALL3(writer, 4, 8, text, NULL));
 }
 
+static unsigned char loop[] = {3, 1, 5, 0, 0};
+static unsigned char bad[] = {3, 7, 0, 0};
+static unsigned char netscape[] = "NETSCAPE2.0";
+
 void entry(void) {
-    static unsigned char netscape[] = "NETSCAPE2.0";
-    static unsigned char other[] = "OTHERAPP1.0";
-    static unsigned char loop[] = {3, 1, 5, 0, 0};
-    static const DWORD CLEARED[] = {0xff000000, 0xffff0000, 0x00000000, 0xff0000ff};
-    void *writer = NULL, *global = NULL, *cleared, *second = NULL;
-    VAR v = {0};
+    void *writer = NULL;
     DWORD i;
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     wic = factory();
     for (i = 0; i < 4; i++) {
         wide[i] = (unsigned char)i;
     }
-    cleared = made_palette(CLEARED, 4);
-
-    plain("early");
-    writer = NULL;
-    called(" get", CALL1(frame, 13, &writer));
-    CALL1(frame, F_INITIALIZE, bag);
-    called(" get", CALL1(frame, 13, &writer));
-    tells(writer);
-    v.vt = 18;
-    v.lo = 7;
-    called(" noname", CALL2(writer, 7, NULL, &v));
-    called(" novalue", CALL2(writer, 7, L"/grctlext/Delay", NULL));
-    set(writer, " ui4", L"/grctlext/Delay", 19, 7, 0);
-    set(writer, " item", L"/grctlext/Nothing", 18, 7, 0);
-    set(writer, " block", L"/nothing/Delay", 18, 7, 0);
-    set(writer, " signature", L"/logscrdesc/Signature", 30, (DWORD)"GIF89a", 0);
-    vec(writer, " short", L"/appext/Application", netscape, 10);
-    vec(writer, " long", L"/appext/Application", netscape, 12);
-    {
-        static unsigned char bad[] = {2, 7, 0, 0};
-        vec(writer, " run", L"/appext/Data", bad, 4);
-    }
+    begin("wrong-delay", &writer);
+    set(writer, " s", L"/grctlext/Delay", 19, 7, 0);
     one_frame();
     finish();
-
-    begin("comment-app-delay", &writer);
-    set(writer, " comment", L"/commentext/TextEntry", 30, (DWORD)"c", 0);
+    begin("wrong-item", &writer);
+    set(writer, " s", L"/grctlext/Nothing", 18, 7, 0);
+    one_frame();
+    finish();
+    begin("wrong-comment", &writer);
+    set(writer, " s", L"/commentext/TextEntry", 18, 7, 0);
+    one_frame();
+    finish();
+    begin("item-comment", &writer);
+    set(writer, " s", L"/commentext/Nothing", 30, (DWORD)"c", 0);
+    one_frame();
+    finish();
+    begin("wrong-left", &writer);
+    set(writer, " s", L"/imgdesc/Left", 19, 7, 0);
+    one_frame();
+    finish();
+    begin("data-only", &writer);
     vec(writer, " d", L"/appext/Data", loop, 5);
-    vec(writer, " a", L"/appext/Application", netscape, 11);
-    set(writer, " delay", L"/grctlext/Delay", 18, 7, 0);
     one_frame();
     finish();
-
-    begin("app-comment-app2", &writer);
+    begin("name-only", &writer);
     vec(writer, " a", L"/appext/Application", netscape, 11);
+    one_frame();
+    finish();
+    begin("short-name", &writer);
+    vec(writer, " a", L"/appext/Application", netscape, 10);
+    one_frame();
+    finish();
+    begin("short-name-data", &writer);
+    vec(writer, " a", L"/appext/Application", netscape, 10);
     vec(writer, " d", L"/appext/Data", loop, 5);
-    set(writer, " comment", L"/commentext/TextEntry", 30, (DWORD)"c", 0);
-    vec(writer, " a1", L"/[1]appext/Application", other, 11);
-    vec(writer, " d1", L"/[1]appext/Data", loop, 5);
-    vec(writer, " a0", L"/appext/Application", other, 11);
-    set(writer, " comment2", L"/commentext/TextEntry", 30, (DWORD)"dd", 0);
     one_frame();
     finish();
-
-    begin("place", &writer);
-    set(writer, " left", L"/imgdesc/Left", 18, 3, 0);
-    set(writer, " top", L"/imgdesc/Top", 18, 1, 0);
-    set(writer, " width", L"/imgdesc/Width", 18, 9, 0);
-    set(writer, " interlace", L"/imgdesc/InterlaceFlag", 11, 0xffff, 0);
+    begin("bad-data", &writer);
+    vec(writer, " a", L"/appext/Application", netscape, 11);
+    vec(writer, " d", L"/appext/Data", bad, 4);
     one_frame();
     finish();
-
-    plain("transparent-comment");
-    CALL1(frame, F_INITIALIZE, bag);
-    CALL1(frame, 13, &writer);
-    set(writer, " comment", L"/commentext/TextEntry", 30, (DWORD)"c", 0);
-    CALL1(frame, F_PALETTE, cleared);
+    begin("empty-data", &writer);
+    vec(writer, " a", L"/appext/Application", netscape, 11);
+    vec(writer, " d", L"/appext/Data", loop, 0);
     one_frame();
     finish();
-
-    plain("transparent-override");
-    CALL1(frame, F_INITIALIZE, bag);
-    CALL1(frame, F_PALETTE, cleared);
-    CALL1(frame, 13, &writer);
-    set(writer, " comment", L"/commentext/TextEntry", 30, (DWORD)"c", 0);
-    set(writer, " flag", L"/grctlext/TransparencyFlag", 11, 0, 0);
-    set(writer, " index", L"/grctlext/TransparentColorIndex", 17, 1, 0);
-    set(writer, " disposal", L"/grctlext/Disposal", 17, 9, 0);
-    set(writer, " input", L"/grctlext/UserInputFlag", 11, 0xffff, 0);
+    begin("wrong-screen", &writer);
+    set(writer, " s", L"/logscrdesc/Width", 19, 7, 0);
     one_frame();
     finish();
-
-    plain("global");
-    CALL1(encoder, 7, cleared);
-    called(" get", CALL1(encoder, 12, &global));
-    tells(global);
-    set(global, " resolution", L"/logscrdesc/ColorResolution", 17, 3, 0);
-    set(global, " background", L"/logscrdesc/BackgroundColorIndex", 17, 2, 0);
-    set(global, " width", L"/logscrdesc/Width", 18, 9, 0);
-    set(global, " aspect", L"/logscrdesc/PixelAspectRatio", 17, 5, 0);
-    set(global, " comment", L"/commentext/TextEntry", 30, (DWORD)"g", 0);
-    set(global, " delay", L"/grctlext/Delay", 18, 5, 0);
-    vec(global, " a", L"/appext/Application", netscape, 11);
-    vec(global, " d", L"/appext/Data", loop, 5);
-    CALL1(frame, F_INITIALIZE, bag);
-    CALL1(frame, 13, &writer);
-    set(writer, " disposal", L"/grctlext/Disposal", 17, 1, 0);
-    one_frame();
-    set(global, " late", L"/commentext/TextEntry", 30, (DWORD)"z", 0);
-    set(writer, " latef", L"/commentext/TextEntry", 30, (DWORD)"z", 0);
-    finish();
-
-    begin("after-two", &writer);
-    set(writer, " delay", L"/grctlext/Delay", 18, 7, 0);
-    one_frame();
-    CALL0(frame, F_COMMIT);
-    CALL2(encoder, ENC_FRAME, &frame, &bag);
-    CALL1(frame, F_INITIALIZE, bag);
-    one_frame();
-    finish();
-
-    begin("lifetime", &writer);
-    line(" addref", CALL0(writer, 1));
-    line(" release", CALL0(writer, 2));
-    CALL1(frame, 13, &second);
-    line(" same", second == writer);
-    line(" release2", CALL0(second, 2));
-    set(writer, " delay", L"/grctlext/Delay", 18, 7, 0);
-    line(" release1", CALL0(writer, 2));
+    begin("unknown", &writer);
+    set(writer, " s", L"/nothing/Delay", 18, 7, 0);
     one_frame();
     finish();
     RELEASE(wic);

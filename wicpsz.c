@@ -57,7 +57,7 @@ static GUID format_of_code(DWORD code) {
     return format;
 }
 
-static unsigned char img[300 * 300 * 3];
+static unsigned char img[1000 * 1000 * 3];
 
 typedef unsigned short wchar_t;
 typedef struct { DWORD type; unsigned short vt, cf; DWORD hint; wchar_t *name; BYTE clsid[16]; } OPTION;
@@ -120,7 +120,7 @@ static DWORD where(void) {
     return at[0];
 }
 
-static unsigned char big[1 << 20];
+static unsigned char big[4 << 20];
 
 static void large(DWORD w, DWORD h, DWORD step) {
     GUID format = format_of_code(0x0c);
@@ -159,44 +159,47 @@ static void large(DWORD w, DWORD h, DWORD step) {
     shutting();
 }
 
-static void small(const GUID *container, const wchar_t *name, unsigned short vt, DWORD low, DWORD filter, DWORD code) {
-    OPTION options[2] = {{0}, {0}};
-    VAR values[2] = {{0}, {0}};
-    GUID format = format_of_code(code);
-    DWORD at, i, count = filter ? 2 : 1;
-    options[0].name = (wchar_t *)name;
-    values[0].vt = vt;
-    values[0].value = low;
-    options[1].name = L"FilterOption";
-    values[1].vt = 17;
-    values[1].value = filter;
-    line("small", low);
-    line(" filter", filter);
-    for (i = 0; i < 4096; i++) {
-        target[i] = 0;
-        img[i] = (unsigned char)((i % 48) * 3 + i / 48 * 7 + ((i * i) >> 6));
+static void sized(DWORD w, DWORD h, DWORD interlace) {
+    GUID format = format_of_code(0x0c);
+    OPTION option = {0};
+    VAR value = {11, 0, 0, 0, 0, 0};
+    DWORD stride = w * 3, i;
+    option.name = L"InterlaceOption";
+    value.value = interlace;
+    for (i = 0; i < stride * h; i++) {
+        img[i] = (unsigned char)(i * 7);
     }
-    opening(container);
-    called(" write", CALL3(boxed, 4, count, options, values));
-    called(" initialize", CALL1(picture, F_INITIALIZE, boxed));
-    CALL2(picture, F_SIZE, 16, 8);
+    CALL1(wic, NEW_STREAM, &backing);
+    CALL2(backing, STREAM_FROM_MEMORY, big, sizeof big);
+    CALL3(wic, 8, &PNG_C, NULL, &made);
+    CALL2(made, 3, backing, 2);
+    CALL2(made, 10, &picture, &boxed);
+    CALL3(boxed, 4, 1, &option, &value);
+    CALL1(picture, F_INITIALIZE, boxed);
+    CALL2(picture, F_SIZE, w, h);
     CALL1(picture, F_FORMAT, &format);
-    SetLastError(MARK);
-    called(" pixels", CALL4(picture, F_PIXELS, 8, 64, 512, img));
+    CALL4(picture, F_PIXELS, h, stride, stride * h, img);
     CALL0(picture, F_COMMIT);
     CALL0(made, 11);
-    at = where();
-    line(" length", at);
-    bytes(" file", target, at < 2048 ? at : 0);
+    line("size", (w << 16) | h);
+    line(" interlace", interlace);
+    for (i = 0; i < 4096; i++) {
+        if (big[i] == 'I' && big[i + 1] == 'D' && big[i + 2] == 'A' && big[i + 3] == 'T') {
+            line(" cmf", ((DWORD)big[i + 4] << 8) | big[i + 5]);
+            break;
+        }
+    }
     shutting();
 }
 
 void entry(void) {
+    static const DWORD sizes[][2] = {{16, 16}, {20, 20}, {24, 24}, {32, 32}, {40, 40}, {48, 48}, {64, 64}, {90, 90}, {128, 40}, {40, 128}, {100, 100}, {200, 200}, {500, 500}, {1000, 1}, {1, 1000}};
+    DWORD i;
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     wic = factory();
-    small(&PNG_C, L"InterlaceOption", 11, 0xffff, 5, 0x0c);
-    small(&PNG_C, L"InterlaceOption", 11, 0xffff, 1, 0x0c);
-    small(&BMP_C, L"EnableV5Header32bppBGRA", 11, 1, 0, 0x0f);
-    large(300, 300, 7);
+    for (i = 0; i < sizeof sizes / sizeof *sizes; i++) {
+        sized(sizes[i][0], sizes[i][1], 0xffff);
+        sized(sizes[i][0], sizes[i][1], 0);
+    }
     ExitProcess(42);
 }

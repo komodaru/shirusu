@@ -165,53 +165,42 @@ static void bytes_in(DWORD step) {
 static unsigned char out8[1024];
 static unsigned char bgr[4096];
 
-static void converted(const char *name, void *source, void *palette) {
-    GUID index8 = format_of_code(0x04);
-    void *converter = NULL;
-    UINT size[2] = {0, 0};
-    CALL2(source, 3, &size[0], &size[1]);
-    CALL1(wic, 10, &converter);
-    called(" initialize", CALL7(converter, 8, source, &index8, 8, palette, 0, 0x40490000, 0));
-    fill(out8, 0xee, sizeof out8);
-    called(name, CALL4(converter, 7, NULL, size[0], size[0] * size[1], out8));
-    bytes(name, out8, size[0] * size[1]);
-    RELEASE(converter);
-}
+struct step {
+    DWORD code, bits, w, h, fill;
+    void *source_palette, *local;
+};
 
-static void measured(const char *name, DWORD code, DWORD bits, DWORD w, DWORD h, void *source_palette, void *global, void *local) {
-    void *source = source_of(code, w, h, bits, source_palette);
-    void *palette = local != NULL ? local : global;
+static void frames_of(const char *name, void *global, const struct step *steps, DWORD count) {
+    DWORD i;
     plain(name);
     if (global != NULL) {
         called(" global", CALL1(encoder, ENC_PALETTE, global));
     }
-    called(" initialize", CALL1(frame, F_INITIALIZE, bag));
-    if (local != NULL) {
-        called(" palette", CALL1(frame, F_PALETTE, local));
-    }
-    called(" source", CALL2(frame, F_SOURCE, source, NULL));
-    finish();
-    if (palette != NULL) {
-        converted(" converted", source, palette);
-        if (code == 0x0f) {
-            GUID bgr24 = format_of_code(0x0c);
-            void *converter = NULL, *made = NULL;
-            CALL1(wic, 10, &converter);
-            CALL7(converter, 8, source, &bgr24, 0, NULL, 0, 0, 0);
-            CALL4(converter, 7, NULL, w * 3, w * h * 3, bgr);
-            CALL7(wic, 20, w, h, &bgr24, w * 3, w * h * 3, bgr, &made);
-            converted(" viabgr", made, palette);
-            RELEASE(made);
-            RELEASE(converter);
+    for (i = 0; i < count; i++) {
+        void *source;
+        if (i != 0) {
+            CALL3(encoder, ENC_FRAME, &frame, &bag);
+        }
+        bytes_in(steps[i].fill);
+        source = source_of(steps[i].code, steps[i].w, steps[i].h, steps[i].bits, steps[i].source_palette);
+        called(" initialize", CALL1(frame, F_INITIALIZE, bag));
+        if (steps[i].local != NULL) {
+            called(" palette", CALL1(frame, F_PALETTE, steps[i].local));
+        }
+        called(" source", CALL2(frame, F_SOURCE, source, NULL));
+        RELEASE(source);
+        if (i + 1 != count) {
+            called(" framecommit", CALL0(frame, F_COMMIT));
         }
     }
-    RELEASE(source);
+    finish();
 }
 
 void entry(void) {
-    static const DWORD CLEARED[] = {0xff000000, 0xffff0000, 0x00000000, 0xff0000ff};
+    static const DWORD HALF[] = {0xff000000, 0x7fff0000, 0x8000ff00, 0xff0000ff};
     static DWORD many[16];
-    void *four, *sixteen, *cleared;
+    static struct step s[3];
+    void *four, *sixteen, *half;
     DWORD i;
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     wic = factory();
@@ -219,23 +208,33 @@ void entry(void) {
         many[i] = 0xff000000 | (i * 0x100f11);
     }
     sixteen = made_palette(many, 16);
-    cleared = made_palette(CLEARED, 4);
+    half = made_palette(HALF, 4);
     four = palette_of(4);
-    bytes_in(0x11);
-    measured("index8-none", 0x04, 8, 4, 4, sixteen, NULL, NULL);
-    measured("index8-global", 0x04, 8, 4, 4, sixteen, four, NULL);
-    measured("index8-local", 0x04, 8, 4, 4, sixteen, NULL, four);
-    measured("index4-global", 0x03, 4, 4, 4, sixteen, four, NULL);
-    measured("index4-local", 0x03, 4, 4, 4, sixteen, NULL, four);
-    measured("index1-local", 0x01, 1, 9, 3, sixteen, NULL, four);
-    bytes_in(37);
-    measured("bgra-local", 0x0f, 32, 6, 4, NULL, NULL, four);
-    measured("bgra-global", 0x0f, 32, 6, 4, NULL, four, NULL);
-    measured("bgra-cleared", 0x0f, 32, 6, 4, NULL, NULL, cleared);
-    measured("bgr-cleared", 0x0c, 24, 6, 4, NULL, NULL, cleared);
-    measured("gray8-local", 0x08, 8, 6, 4, NULL, NULL, four);
-    measured("gray8-few", 0x08, 8, 6, 1, NULL, NULL, NULL);
-    measured("bgr-two", 0x0c, 24, 2, 1, NULL, NULL, NULL);
+#define STEP(n, c, b, ww, hh, f, sp, lp) s[n].code = c; s[n].bits = b; s[n].w = ww; s[n].h = hh; s[n].fill = f; s[n].source_palette = sp; s[n].local = lp
+    STEP(0, 0x04, 8, 4, 4, 0x11, sixteen, four);
+    frames_of("index8-both", four, s, 1);
+    STEP(0, 0x0c, 24, 4, 3, 37, NULL, NULL);
+    STEP(1, 0x0c, 24, 4, 3, 91, NULL, NULL);
+    STEP(2, 0x04, 8, 4, 3, 0x11, sixteen, NULL);
+    frames_of("three", NULL, s, 3);
+    STEP(0, 0x04, 8, 4, 3, 0x11, sixteen, NULL);
+    STEP(1, 0x0c, 24, 4, 3, 91, NULL, NULL);
+    frames_of("indexed-first", NULL, s, 2);
+    STEP(0, 0x0c, 24, 4, 3, 91, NULL, four);
+    STEP(1, 0x0c, 24, 4, 3, 37, NULL, NULL);
+    frames_of("after-local", NULL, s, 2);
+    STEP(0, 0x10, 32, 6, 4, 37, NULL, four);
+    frames_of("pbgra-local", NULL, s, 1);
+    STEP(0, 0x16, 64, 6, 4, 37, NULL, four);
+    frames_of("rgba64-local", NULL, s, 1);
+    STEP(0, 0x11, 32, 6, 4, 37, NULL, four);
+    frames_of("rgba-local", NULL, s, 1);
+    STEP(0, 0x11, 32, 6, 4, 37, NULL, NULL);
+    frames_of("rgba-none", NULL, s, 1);
+    STEP(0, 0x01, 1, 9, 3, 0x1b, half, NULL);
+    frames_of("index1-half", NULL, s, 1);
+    STEP(0, 0x0f, 32, 6, 4, 37, NULL, NULL);
+    frames_of("bgra-global-only", four, s, 1);
     RELEASE(wic);
     ExitProcess(42);
 }

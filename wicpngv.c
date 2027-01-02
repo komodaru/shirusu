@@ -304,19 +304,67 @@ static void sequences(void) {
     RELEASE(source);
 }
 
+static unsigned char smooth[64 * 40 * 8];
+
+static void *smooth_of(DWORD code, DWORD w, DWORD h, DWORD bits) {
+    GUID format = format_of_code(code);
+    DWORD stride = (w * bits + 7) / 8;
+    void *made = NULL;
+    CALL7(wic, NEW_BITMAP_MEMORY, w, h, &format, stride, stride * h, smooth, &made);
+    return made;
+}
+
+static void written(const char *name, DWORD source_code, DWORD bits, DWORD target_code) {
+    void *source = smooth_of(source_code, 40, 30, bits);
+    start(name);
+    line("from", source_code);
+    line("to", target_code);
+    framed(3, target_code, 40, 30);
+    source_written(source, NULL);
+    finish();
+    RELEASE(source);
+}
+
+static void mixed(const char *name, DWORD source_code, DWORD bits, int source_first) {
+    static const int top[] = {0, 0, 40, 15};
+    void *source = smooth_of(source_code, 40, 30, bits);
+    start(name);
+    framed(3, 0x0c, 40, 30);
+    if (source_first) {
+        source_written(source, top);
+        called(" pixels", CALL4(frame, F_PIXELS, 15, 120, 120 * 15, smooth + 120 * 15));
+    } else {
+        called(" pixels", CALL4(frame, F_PIXELS, 15, 120, 120 * 15, smooth));
+        source_written(source, top);
+    }
+    finish();
+    RELEASE(source);
+}
+
 void entry(void) {
     DWORD i;
+    unsigned seed = 1;
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     wic = factory();
-    for (i = 0; i < sizeof samples; i++) {
-        samples[i] = (unsigned char)(i * 53 + 7);
+    for (i = 0; i < sizeof smooth; i++) {
+        seed = seed * 1103515245u + 12345u;
+        smooth[i] = (unsigned char)((i % 120) / 2 + (i / 120) * 3 + ((seed >> 16) & 7));
     }
-    for (i = 0; i < sizeof pixels; i++) {
-        pixels[i] = (unsigned char)(i * 37 + 11);
-    }
-    converted();
-    shapes();
-    sequences();
+    written("same24", 0x0c, 24, 0x0c);
+    written("same32", 0x0f, 32, 0x0f);
+    written("same8", 0x08 + 0, 8, 0x08);
+    written("samegray", 0x08, 8, 0x08);
+    written("same48", 0x15, 48, 0x15);
+    written("same16", 0x0b, 16, 0x0b);
+    written("c32to24", 0x0f, 32, 0x0c);
+    written("c24to32", 0x0c, 24, 0x0f);
+    written("c555to24", 0x09, 16, 0x0c);
+    written("cbgr32to24", 0x0e, 32, 0x0c);
+    written("crgbto24", 0x0d, 24, 0x0c);
+    mixed("pixels-first", 0x0c, 24, 0);
+    mixed("source-first", 0x0c, 24, 1);
+    mixed("pixels-then-conv", 0x0f, 32, 0);
+    mixed("conv-then-pixels", 0x0f, 32, 1);
     RELEASE(wic);
     ExitProcess(42);
 }

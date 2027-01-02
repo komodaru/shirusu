@@ -206,26 +206,34 @@ static void frames_of(const char *name, void *global, const struct step *steps, 
 void entry(void) {
     static const DWORD CLEARED[] = {0xff000000, 0xffff0000, 0x00000000, 0xff0000ff};
     static struct step s[3];
-    void *four, *cleared;
+    static DWORD many[16];
+    void *four, *cleared, *sixteen;
+    DWORD i;
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     wic = factory();
+    for (i = 0; i < 16; i++) {
+        many[i] = 0xff000000 | (i * 0x100f11);
+    }
+    sixteen = made_palette(many, 16);
     cleared = made_palette(CLEARED, 4);
     four = palette_of(4);
 #define STEP(n, c, b, ww, hh, f, sp, lp, p) s[n].code = c; s[n].bits = b; s[n].w = ww; s[n].h = hh; s[n].fill = f; s[n].source_palette = sp; s[n].local = lp; s[n].pixels = p
-    STEP(0, 0x0c, 24, 4, 3, 91, NULL, NULL, 0);
+    STEP(0, 0x0c, 24, 4, 3, 91, NULL, four, 0);
     STEP(1, 0, 8, 4, 3, 1, NULL, NULL, 1);
-    frames_of("source-then-pixels", NULL, s, 2);
-    STEP(0, 0, 8, 4, 3, 1, NULL, four, 1);
-    STEP(1, 0x0c, 24, 4, 3, 91, NULL, NULL, 0);
-    STEP(2, 0, 8, 4, 3, 1, NULL, NULL, 1);
-    frames_of("local-source-pixels", NULL, s, 3);
-    STEP(0, 0x0f, 32, 4, 3, 37, NULL, NULL, 0);
-    STEP(1, 0x0c, 24, 4, 3, 91, NULL, NULL, 0);
-    STEP(2, 0, 8, 4, 3, 1, NULL, NULL, 1);
-    frames_of("alpha-opaque-pixels", NULL, s, 3);
+    frames_of("local-source-then-pixels", NULL, s, 2);
+    STEP(0, 0x04, 8, 4, 3, 0x11, sixteen, NULL, 0);
+    STEP(1, 0, 8, 4, 3, 1, NULL, NULL, 1);
+    frames_of("index8-then-pixels", NULL, s, 2);
+    STEP(0, 0x04, 8, 4, 3, 0x11, sixteen, cleared, 0);
+    STEP(1, 0, 8, 4, 3, 1, NULL, NULL, 1);
+    frames_of("index8-local-then-pixels", NULL, s, 2);
     STEP(0, 0, 8, 4, 3, 1, NULL, cleared, 1);
-    STEP(1, 0x0c, 24, 4, 3, 91, NULL, NULL, 0);
-    frames_of("cleared-then-source", NULL, s, 2);
+    STEP(1, 0x0c, 24, 4, 3, 37, NULL, NULL, 0);
+    STEP(2, 0, 8, 4, 3, 1, NULL, NULL, 1);
+    frames_of("global-local-source-pixels", four, s, 3);
+    STEP(0, 0x04, 8, 4, 3, 0x11, sixteen, NULL, 0);
+    STEP(1, 0, 8, 4, 3, 1, NULL, NULL, 1);
+    frames_of("global-index8-pixels", four, s, 2);
     RELEASE(wic);
     ExitProcess(42);
 }

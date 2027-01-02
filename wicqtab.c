@@ -128,8 +128,6 @@ typedef struct {
     long lower;
 } ARRAY;
 
-static DWORD where(void);
-
 static int tv[130];
 static unsigned char hv[300];
 
@@ -183,11 +181,6 @@ static void tabled(const wchar_t *name, DWORD vt, DWORD element, const void *val
     shutting();
 }
 
-static DWORD where(void) {
-    DWORD at[2] = {0, 0};
-    CALL4(stream, STREAM_SEEK, 0, 0, 1, at);
-    return at[0];
-}
 
 static const unsigned char counts_dc[16] = {0, 2, 3, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0};
 

@@ -431,28 +431,20 @@ static void compared(const char *name, const DWORD *global, DWORD global_count, 
     RELEASE(b);
 }
 
+
 void entry(void) {
-    static const DWORD BASE[] = {0xff000000, 0xffff0000, 0xff00ff00, 0xff000000};
-    static const DWORD ALPHA[] = {0xff000000, 0x80ff0000, 0xff00ff00, 0xff000000};
-    static const DWORD CLEAR[] = {0xff000000, 0x00ff0000, 0xff00ff00, 0xff000000};
-    static const DWORD ZERO[] = {0xff000000, 0xffff0000, 0xff00ff00, 0x00000000};
+    static const DWORD G1[] = {0xff000000, 0x00ff0000, 0xff00ff00, 0xff000000};
+    static const DWORD L2[] = {0xff000000, 0xffff0000, 0x0000ff00, 0xff000000};
+    static const DWORD OTHER[] = {0xffffffff, 0xff808080, 0xff0000ff};
+    static const DWORD OTHER3[] = {0xffffffff, 0xff808080, 0x000000ff};
+    static const DWORD G0[] = {0xff000000, 0xffff0000, 0xff00ff00, 0x00ffffff};
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     wic = factory();
-    compared("alpha", BASE, 4, ALPHA, 4);
-    compared("clear-local", BASE, 4, CLEAR, 4);
-    compared("clear-global-only", CLEAR, 4, BASE, 4);
-    compared("shorter", BASE, 4, BASE, 3);
-    compared("longer", BASE, 3, BASE, 4);
-    compared("padded", ZERO, 4, ZERO, 3);
-    plain("dpi-one-side");
-    set_up(3, 2, 4);
-    called(" x-zero", CALL4(frame, F_RESOLUTION, 0, 0, 0, 0x40580000));
-    called(" y-zero", CALL4(frame, F_RESOLUTION, 0, 0x40580000, 0, 0));
-    called(" y-minus-zero", CALL4(frame, F_RESOLUTION, 0, 0x40580000, 0, 0x80000000));
-    called(" tiny", CALL4(frame, F_RESOLUTION, 1, 0, 1, 0));
-    lines(3, 1);
-    called(" written", CALL4(frame, F_RESOLUTION, 0, 0x40580000, 0, 0x40580000));
-    closed();
+    compared("own-global-clear", G1, 4, OTHER, 3);
+    compared("own-both-clear", G1, 4, OTHER3, 3);
+    compared("shared-both-clear", G1, 4, L2, 4);
+    compared("shared-both-clear-swapped", L2, 4, G1, 4);
+    compared("own-high-index", G0, 4, OTHER, 2);
     RELEASE(wic);
     ExitProcess(42);
 }

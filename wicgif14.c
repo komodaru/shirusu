@@ -497,11 +497,42 @@ static void screen(const char *name, DWORD w, DWORD h, DWORD w2, DWORD h2, DWORD
 
 
 
+static void frame_palette(DWORD set) {
+    void *palette = made_palette(SETS[set], 4);
+    called(" palette", CALL1(frame, F_PALETTE, palette));
+    RELEASE(palette);
+}
+
+/* 絵の色を決めた後、書く前に、全体か絵の色を替える。 */
+static void before_writing(const char *name, DWORD global, DWORD frame_set, DWORD later_global, DWORD later_frame) {
+    plain(name);
+    fill_pixels(4);
+    if (global) {
+        set_global(global);
+    }
+    called(" initialize", CALL1(frame, F_INITIALIZE, bag));
+    called(" size", CALL2(frame, F_SIZE, 3, 2));
+    format_told(0x04);
+    if (frame_set) {
+        frame_palette(frame_set);
+    }
+    if (later_global) {
+        set_global(later_global);
+    }
+    if (later_frame) {
+        frame_palette(later_frame);
+    }
+    lines(3, 2);
+    finish();
+}
+
 void entry(void) {
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     wic = factory();
-    frames("global-index-changed", 2, 5, 0, 0, 4);
-    frames("global-index-changed-own", 2, 5, 1, 1, 4);
+    before_writing("frame-then-global", 0, 5, 2, 0);
+    before_writing("frame-twice", 1, 5, 0, 1);
+    before_writing("global-twice", 2, 0, 1, 0);
+    before_writing("global-only-twice", 2, 0, 5, 0);
     RELEASE(wic);
     ExitProcess(42);
 }

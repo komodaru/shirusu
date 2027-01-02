@@ -1,4 +1,4 @@
-/* WriteSource にパレットの形式の絵を渡した書き出し。同じ深さの索引、色の形式への変換、JPEG、SetPalette の優先を測る。 */
+/* WriteSource に灰色の絵を渡した書き出し。24bppBGR・32bppBGRA・8bppGray への読み替えと JPEG を測る。 */
 #include "wicfile.h"
 
 IMPORT HRESULT WINAPI CreateStreamOnHGlobal(HANDLE memory, int delete_on_release, void **stream);
@@ -28,7 +28,6 @@ IMPORT HRESULT WINAPI CreateStreamOnHGlobal(HANDLE memory, int delete_on_release
 static const GUID BMP = {0x0af1d87e, 0xfcfe, 0x4188, {0xbd, 0xeb, 0xa7, 0x90, 0x64, 0x71, 0xcb, 0xe3}};
 
 static unsigned char target[4096];
-static unsigned char pixels[256];
 static void *stream, *encoder, *frame, *bag;
 
 static DWORD position(void) {
@@ -108,10 +107,6 @@ static void finish(void) {
     closed();
 }
 
-static HRESULT write_lines(DWORD lines, DWORD stride, DWORD size) {
-    return CALL4(frame, F_PIXELS, lines, stride, size, pixels);
-}
-
 static void start(const char *name) {
     put(name);
     put("\r\n");
@@ -147,10 +142,6 @@ static void framed(DWORD set, DWORD code, DWORD fw, DWORD fh) {
     SetLastError(MARK);
 }
 
-static const DWORD COLORS[] = {0xff000000, 0xffff0000, 0xff00ff00, 0xff0000ff, 0xffffffff, 0x80123456, 0xff808080, 0x00abcdef,
-                               0xff102030, 0xff405060, 0xff708090, 0xffa0b0c0, 0xffd0e0f0, 0xff010203, 0xfffefdfc, 0xff7f7f7f};
-static const DWORD OPAQUE_COLORS[] = {0xff000000, 0xffff0000, 0xff00ff00, 0xff0000ff};
-
 static void run(const char *name, void *source, DWORD which, DWORD code) {
     static const GUID *const CONTAINERS[] = {&BMP, &PNG, &JPG};
     container = CONTAINERS[which];
@@ -163,14 +154,14 @@ static void run(const char *name, void *source, DWORD which, DWORD code) {
 }
 
 static void every(const char *name, DWORD code, DWORD bits) {
-    static const DWORD TARGETS[] = {0, 0x0c, 0x0f, 0x08, 0x05};
     void *source = bitmap_of(code, 5, 3, bits);
-    DWORD i, j;
+    DWORD i;
     for (i = 0; i < 2; i++) {
-        for (j = 0; j < sizeof TARGETS / sizeof *TARGETS; j++) {
-            run(name, source, i, TARGETS[j]);
-        }
+        run(name, source, i, 0x0c);
+        run(name, source, i, 0x0f);
     }
+    run(name, source, 1, 0);
+    run(name, source, 1, 0x08);
     run(name, source, 2, 0);
     run(name, source, 2, 0x0c);
     RELEASE(source);

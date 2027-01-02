@@ -152,6 +152,13 @@ static void set(void *writer, const char *label, const WCHAR *name, unsigned sho
     called(label, CALL2(writer, 7, name, &v));
 }
 
+static void *made_palette(const DWORD *colors, DWORD count) {
+    void *palette = NULL;
+    CALL1(wic, NEW_PALETTE_SLOT, &palette);
+    CALL2(palette, 4, colors, count);
+    return palette;
+}
+
 static void one_frame(void) {
     GUID index8 = format_of_code(0x04);
     CALL1(frame, F_PALETTE, palette_of(4));

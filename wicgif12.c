@@ -435,6 +435,7 @@ static const DWORD SETS[][4] = {
     {0xffffffff, 0x00808080, 0xff0000ff, 0xff123456},
     {0xff654321, 0xffff00ff, 0xff00ffff, 0xffffff00},
     {0xff000000, 0x00ff0000, 0xff00ff00, 0xff0000ff},
+    {0xff000000, 0xffff0000, 0x0000ff00, 0xff0000ff},
 };
 
 static void set_global(DWORD set) {
@@ -494,13 +495,14 @@ static void screen(const char *name, DWORD w, DWORD h, DWORD w2, DWORD h2, DWORD
 }
 
 
+
 void entry(void) {
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     wic = factory();
-    frames("shared-clear-then-none", 1, 0, 4, 0, 4);
-    frames("clear-shared-none", 1, 0, 2, 1, 0);
-    frames("shared-clear-shared-none", 1, 0, 4, 1, 0);
-    frames("own-none-shared-clear", 1, 0, 3, 0, 4);
+    frames("two-then-global-own", 2, 0, 5, 1, 0);
+    frames("two-then-none-global", 2, 0, 5, 0, 4);
+    frames("global-then-dropped", 2, 1, 0, 0, 4);
+    frames("global-own-dropped", 2, 1, 0, 3, 0);
     RELEASE(wic);
     ExitProcess(42);
 }

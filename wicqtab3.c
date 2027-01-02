@@ -188,7 +188,7 @@ static void seen(const wchar_t *name) {
     HRESULT error = 0;
     ARRAY *got;
     asked.name = name;
-    called(" read", CALL6(boxed, 3, 1, &asked, NULL, &value, &error));
+    called(" read", CALL5(boxed, 3, 1, &asked, NULL, &value, &error));
     line("  vt", value.vt);
     if (value.vt != 0) {
         got = (ARRAY *)value.value;

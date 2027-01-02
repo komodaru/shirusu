@@ -29,6 +29,8 @@ IMPORT HRESULT WINAPI CreateStreamOnHGlobal(HANDLE memory, int delete_on_release
 
 static const GUID JPEG = {0x19e4a5aa, 0x5662, 0x4fc5, {0xa0, 0xc0, 0x17, 0x58, 0x02, 0x8e, 0x10, 0x57}};
 int _fltused;
+static const GUID PNG_ = {0x1b7cfaf4, 0x713f, 0x473c, {0xbb, 0xcd, 0x61, 0x37, 0x42, 0x5f, 0xae, 0xaf}};
+static const GUID GIF_ = {0x1f8a5601, 0x7d4d, 0x4cbd, {0x9c, 0x82, 0x1b, 0xc8, 0xd4, 0xee, 0xb9, 0xa5}};
 static unsigned char target[65536];
 #define IBITMAP_PALETTE 9
 static void *stream, *encoder, *frame, *bag;
@@ -145,10 +147,11 @@ static void set(void *writer, const char *label, const WCHAR *name, unsigned sho
 }
 
 static void one_frame(void) {
-    GUID bgr = format_of_code(0x0c);
+    GUID index8 = format_of_code(0x04);
+    CALL1(frame, F_PALETTE, palette_of(4));
     CALL2(frame, F_SIZE, 2, 2);
-    CALL1(frame, F_FORMAT, &bgr);
-    called(" pixels", CALL4(frame, 10, 2, 6, 12, wide));
+    CALL1(frame, F_FORMAT, &index8);
+    called(" pixels", CALL4(frame, 10, 2, 2, 4, wide));
 }
 
 static void begin(const char *name, void **writer) {
@@ -183,90 +186,29 @@ void entry(void) {
     DWORD i;
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     wic = factory();
-    container = &JPEG;
+    container = &PNG_;
     for (i = 0; i < sizeof wide; i++) {
-        wide[i] = (unsigned char)(i * 20);
+        wide[i] = (unsigned char)(i % 4);
     }
-    begin("good-broken", &writer);
-    set(writer, " a", L"/com/TextEntry", 30, (DWORD)"a", 0);
-    set(writer, " b", L"/[1]com/TextEntry", 31, (DWORD)L"b", 0);
+    begin("png-lower", &writer);
+    set(writer, " a", L"/text/{str=A}", 30, (DWORD)"1", 0);
+    set(writer, " b", L"/TEXT/{STR=A}", 30, (DWORD)"2", 0);
+    set(writer, " g", L"/gama/imagegamma", 19, 5, 0);
+    set(writer, " i", L"/itxt/keyword", 30, (DWORD)"k", 0);
+    set(writer, " s", L"/srgb/renderingintent", 17, 1, 0);
     one_frame();
     finish();
-    begin("broken-good", &writer);
-    set(writer, " a", L"/com/TextEntry", 31, (DWORD)L"a", 0);
-    set(writer, " b", L"/[1]com/TextEntry", 30, (DWORD)"b", 0);
+    begin("png-time", &writer);
+    set(writer, " y", L"/TIME/year", 18, 5, 0);
+    set(writer, " b", L"/bkgd/backgroundcolor", 17, 1, 0);
+    set(writer, " c", L"/chrm/whitepointx", 19, 3, 0);
     one_frame();
     finish();
-    begin("broken-replaced", &writer);
-    set(writer, " a", L"/com/TextEntry", 30, (DWORD)"a", 0);
-    set(writer, " b", L"/com/TextEntry", 0, 0, 0);
-    set(writer, " c", L"/com/TextEntry", 30, 0, 0);
-    one_frame();
-    finish();
-    begin("emptyname", &writer);
-    set(writer, " a", L"/com/", 30, (DWORD)"a", 0);
-    one_frame();
-    finish();
-    begin("deep", &writer);
-    set(writer, " a", L"/com/TextEntry/x", 30, (DWORD)"a", 0);
-    one_frame();
-    finish();
-    begin("gray", &writer);
-    set(writer, " a", L"/com/TextEntry", 30, (DWORD)"g", 0);
-    {
-        GUID gray = format_of_code(0x08);
-        CALL2(frame, F_SIZE, 2, 2);
-        CALL1(frame, F_FORMAT, &gray);
-        called(" pixels", CALL4(frame, 10, 2, 2, 4, wide));
-    }
-    finish();
-    begin("cmyk", &writer);
-    set(writer, " a", L"/com/TextEntry", 30, (DWORD)"c", 0);
-    {
-        GUID cmyk = format_of_code(0x1c);
-        CALL2(frame, F_SIZE, 2, 2);
-        CALL1(frame, F_FORMAT, &cmyk);
-        called(" pixels", CALL4(frame, 10, 2, 8, 16, wide));
-    }
-    finish();
-    begin("two-writes", &writer);
-    {
-        GUID bgr = format_of_code(0x0c);
-        CALL2(frame, F_SIZE, 2, 32);
-        CALL1(frame, F_FORMAT, &bgr);
-        called(" pixels", CALL4(frame, 10, 16, 6, 96, wide));
-        set(writer, " c", L"/com/TextEntry", 30, (DWORD)"mid", 0);
-        called(" pixels", CALL4(frame, 10, 16, 6, 96, wide));
-    }
-    finish();
-    plain("suppress");
-    {
-        OPTION option = {0};
-        VAR v = {0};
-        option.type = 1;
-        option.name = L"SuppressApp0";
-        v.vt = 11;
-        v.lo = 0xffff;
-        called(" write", CALL3(bag, 4, 1, &option, &v));
-    }
-    called(" initialize", CALL1(frame, F_INITIALIZE, bag));
-    called(" get", CALL1(frame, 13, &writer));
-    set(writer, " a", L"/com/TextEntry", 30, (DWORD)"s", 0);
-    one_frame();
-    finish();
-    for (i = 0; i < 65532; i++) {
-        big[i] = 'a';
-    }
-    begin("max", &writer);
-    set(writer, " c", L"/com/TextEntry", 30, (DWORD)big, 0);
-    one_frame();
-    called(" framecommit", CALL0(frame, F_COMMIT));
-    called(" commit", CALL0(encoder, ENC_COMMIT));
-    bytes(" head", target, 32);
-    closed();
-    big[65532] = 'a';
-    begin("over", &writer);
-    set(writer, " c", L"/com/TextEntry", 30, (DWORD)big, 0);
+    container = &GIF_;
+    begin("gif-lower", &writer);
+    set(writer, " c", L"/commentext/textentry", 30, (DWORD)"hi", 0);
+    set(writer, " d", L"/GRCTLEXT/DELAY", 18, 5, 0);
+    set(writer, " a", L"/appext/application", 4113, 0, 0);
     one_frame();
     finish();
     RELEASE(wic);

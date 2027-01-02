@@ -256,7 +256,7 @@ static void sourced(void) {
     void *bitmap = NULL;
     CALL2(frame, F_SIZE, 2, 2);
     CALL1(frame, F_FORMAT, &bgr);
-    call7(wic, 20, (DWORD)2, (DWORD)2, (DWORD)&bgr, 6, 12, (DWORD)wide, (DWORD)&bitmap);
+    CALL7(wic, NEW_BITMAP_MEMORY, 2, 2, &bgr, 6, 12, wide, &bitmap);
     called(" source", CALL2(frame, F_SOURCE, bitmap, NULL));
     RELEASE(bitmap);
 }
@@ -329,15 +329,20 @@ void entry(void) {
         wide[i] = (unsigned char)(i * 20);
     }
     encode_base();
-    plan("thumb", "t", 0);
-    plan("types", "y", 0);
-    plan("unsorted", "n", 0);
-    plan("density", "J", 0);
-    plan("jfxx", "q", 0);
-    plan("density-res", "J", 7);
-    plan("two-exif", "nt", 0);
-    plan("com-only", "c", 8);
-    plan("source", "bc", 9);
-    plan("source-none", "", 9);
+    plan("none", "", 0);
+    plan("le", "l", 0);
+    plan("be", "b", 0);
+    plan("com", "cd", 0);
+    plan("unknown", "u", 0);
+    plan("iptc", "p", 0);
+    plan("icc", "i", 0);
+    plan("all", "lpiucd", 0);
+    plan("order", "cl", 0);
+    plan("early", "b", 1);
+    plan("before", "b", 2);
+    plan("null", "b", 3);
+    plan("twice", "b", 4);
+    plan("late", "b", 5);
+    plan("over", "lc", 6);
     ExitProcess(42);
 }

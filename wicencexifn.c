@@ -155,9 +155,6 @@ __attribute__((unused)) static void tells(void *writer) {
     called(" nocount", CALL3(writer, 4, 8, text, NULL));
 }
 
-static const BYTE BYTES[9] = {1, 2, 3, 4, 5, 6, 7, 8, 9};
-static const unsigned short SHORTS[3] = {0x1122, 0x3344, 0x5566};
-static const DWORD LONGS[3] = {0x11223344, 0x55667788, 9};
 
 static void head_only(void) {
     DWORD end, i;

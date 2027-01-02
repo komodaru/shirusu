@@ -182,17 +182,30 @@ static void tabled(const wchar_t *name, DWORD vt, DWORD element, const void *val
 }
 
 
-static const unsigned char counts_dc[16] = {0, 2, 3, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0};
+static const unsigned char dc_counts[16] = {0, 2, 3, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0};
+static const unsigned char ac_counts[16] = {0, 2, 1, 3, 3, 2, 4, 3, 5, 5, 4, 4, 0, 0, 1, 0x7d};
 
-static DWORD dc_table(void) {
-    DWORD i;
-    for (i = 0; i < 16; i++) {
-        hv[i] = counts_dc[i];
+static void filled(DWORD counted, const unsigned char *counts, DWORD values) {
+    DWORD i, n = 0, run, size;
+    for (i = 0; i < 300; i++) {
+        hv[i] = 0;
     }
-    for (i = 0; i < 12; i++) {
-        hv[16 + i] = (unsigned char)(11 - i);
+    for (i = 0; i < counted; i++) {
+        hv[i] = counts[i];
     }
-    return 28;
+    if (values == 12) {
+        for (i = 0; i < 12; i++) {
+            hv[counted + i] = (unsigned char)(11 - i);
+        }
+        return;
+    }
+    for (run = 0; run < 16; run++) {
+        for (size = 0; size < 11; size++) {
+            if (size != 0 || run == 0 || run == 15) {
+                hv[counted + n++] = (unsigned char)((run << 4) | size);
+            }
+        }
+    }
 }
 
 void entry(void) {
@@ -202,27 +215,19 @@ void entry(void) {
     for (i = 0; i < 130; i++) {
         tv[i] = i + 1;
     }
-    tabled(L"Luminance", 0x2003, 4, tv, 64, -1, 0x0c, 0);
-    tabled(L"Chrominance", 0x2003, 4, tv, 64, -1, 0x0c, 0);
-    tabled(L"Luminance", 0x2003, 4, tv, 64, 0.5f, 0x0c, 0);
-    tabled(L"Luminance", 0x2003, 4, tv, 64, 0.25f, 0x0c, 5);
-    tabled(L"Luminance", 0x2003, 4, tv, 63, -1, 0x0c, 0);
-    tabled(L"Luminance", 0x2003, 4, tv, 65, -1, 0x0c, 0);
-    tabled(L"Luminance", 0x2003, 4, tv, 0, -1, 0x0c, 0);
-    tv[0] = 0;
-    tv[1] = 300;
-    tv[2] = -1;
-    tv[3] = 70000;
-    tabled(L"Luminance", 0x2003, 4, tv, 64, -1, 0x0c, 0);
-    tabled(L"Luminance", 0x2003, 4, tv, 64, 1.0f, 0x0c, 0);
-    tabled(L"Chrominance", 0x2003, 4, tv, 64, -1, 0x08, 0);
-    for (i = 0; i < 130; i++) {
-        tv[i] = 16;
-    }
-    tabled(L"JpegLumaDcHuffmanTable", 0x2011, 1, hv, dc_table(), -1, 0x0c, 0);
-    tabled(L"JpegChromaDcHuffmanTable", 0x2011, 1, hv, dc_table(), -1, 0x0c, 0);
-    tabled(L"JpegLumaDcHuffmanTable", 0x2011, 1, hv, 27, -1, 0x0c, 0);
-    tabled(L"JpegLumaDcHuffmanTable", 0x2011, 1, hv, 16, -1, 0x0c, 0);
-    tabled(L"JpegLumaDcHuffmanTable", 0x2011, 1, hv, 40, -1, 0x0c, 0);
+    tabled(L"Luminance", 0x2003, 4, tv, 64, 0.25f, 0x0c, 0);
+    tabled(L"Luminance", 0x2003, 4, tv, 64, 0.9f, 0x0c, 0);
+    tabled(L"Luminance", 0x2003, 4, tv, 64, 0.0f, 0x0c, 0);
+    tabled(L"Luminance", 0x2003, 4, tv, 64, -1, 0x0c, 5);
+    tabled(L"Luminance", 0x2002, 2, tv, 64, -1, 0x0c, 0);
+    tabled(L"Chrominance", 0x2013, 4, tv, 64, -1, 0x0c, 0);
+    filled(12, dc_counts, 12);
+    tabled(L"JpegLumaDcHuffmanTable", 0x2011, 1, hv, 24, -1, 0x0c, 0);
+    tabled(L"JpegChromaDcHuffmanTable", 0x2011, 1, hv, 24, -1, 0x0c, 0);
+    filled(16, ac_counts, 162);
+    tabled(L"JpegLumaAcHuffmanTable", 0x2011, 1, hv, 178, -1, 0x0c, 0);
+    tabled(L"JpegChromaAcHuffmanTable", 0x2011, 1, hv, 178, -1, 0x0c, 0);
+    tabled(L"JpegLumaAcHuffmanTable", 0x2011, 1, hv, 178, -1, 0x08, 0);
+    tabled(L"JpegLumaAcHuffmanTable", 0x2011, 1, hv, 179, -1, 0x0c, 0);
     ExitProcess(42);
 }

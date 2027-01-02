@@ -1,4 +1,4 @@
-/* CMYK の JPEG の書き出し (Adobe の YCCK)。 */
+/* エンコーダーの絵の設定の IPropertyBag2: 並ぶ性質、読み書き、Initialize の答えと、設定どおりに書き出すファイル。 */
 #include "wicfile.h"
 
 IMPORT HRESULT WINAPI CreateStreamOnHGlobal(HANDLE memory, int delete_on_release, void **stream);
@@ -120,114 +120,116 @@ static DWORD where(void) {
     return at[0];
 }
 
-static DWORD bare, dense;
-static void cmyk(DWORD w, DWORD h, DWORD pattern, DWORD sampling, float quality, DWORD code) {
-    GUID format = format_of_code(code);
+typedef struct {
+    unsigned short dims, features;
+    DWORD element, locks;
+    void *data;
+    DWORD count;
+    long lower;
+} ARRAY;
+
+static DWORD where(void);
+
+static int tv[130];
+static unsigned char hv[300];
+
+/* name の設定に、大きさ element の要素が count 個の配列を書き、8x8 の絵を書き出す。 */
+static void tabled(const wchar_t *name, DWORD vt, DWORD element, const void *values, DWORD count, float quality, DWORD code, long lower) {
+    static ARRAY array;
     OPTION options[2] = {{0}, {0}};
-    VAR values[2] = {{0}, {0}};
-    DWORD stride = w * 4, i, seed = 1, count = 0;
+    VAR written[2] = {{0}, {0}};
+    GUID format = format_of_code(code);
+    DWORD i, seed = 1, n = 0, stride = code == 8 ? 16 : 48;
     union { float f; DWORD d; } bits;
-    if (sampling != 0) {
-        options[count].name = L"JpegYCrCbSubsampling";
-        values[count].vt = 17;
-        values[count].value = sampling;
-        count++;
-    }
+    array.dims = 1;
+    array.features = 0;
+    array.element = element;
+    array.locks = 0;
+    array.data = (void *)values;
+    array.count = count;
+    array.lower = lower;
+    options[n].name = name;
+    written[n].vt = (unsigned short)vt;
+    written[n].value = (DWORD)&array;
+    n++;
     if (quality >= 0) {
         bits.f = quality;
-        options[count].name = L"ImageQuality";
-        values[count].vt = 4;
-        values[count].value = bits.d;
-        count++;
-    }
-    if (bare) {
-        options[count].name = L"SuppressApp0";
-        values[count].vt = 11;
-        values[count].value = 0xffff;
-        count++;
+        options[n].name = L"ImageQuality";
+        written[n].vt = 4;
+        written[n].value = bits.d;
+        n++;
     }
     for (i = 0; i < sizeof target; i++) {
         target[i] = 0;
     }
-    for (i = 0; i < stride * h; i++) {
-        seed = seed * 1103515245u + 12345u;
-        img[i] = (unsigned char)(pattern == 0 ? (i % 4) * 60 + 20 : pattern == 1 ? (i % stride) * 2 + i / stride * 3 : seed >> 16);
-    }
-    line("cmyk", (w << 16) | h);
-    line(" pattern", pattern);
-    line(" sampling", sampling);
-    line(" code", code);
-    opening(&JPEG_C);
-    if (count) {
-        CALL3(boxed, 4, count, options, values);
-    }
-    CALL1(picture, F_INITIALIZE, boxed);
-    CALL2(picture, F_SIZE, w, h);
-    CALL1(picture, F_FORMAT, &format);
-    if (dense) {
-        union { double d; DWORD w[2]; } x, y;
-        x.d = 120.0;
-        y.d = 300.0;
-        CALL4(picture, F_RESOLUTION, x.w[0], x.w[1], y.w[0], y.w[1]);
-    }
-    called(" pixels", CALL4(picture, F_PIXELS, h, stride, stride * h, img));
-    CALL0(picture, F_COMMIT);
-    CALL0(made, 11);
-    line(" length", where());
-    bytes(" file", target, where() < 4096 ? where() : 0);
-    shutting();
-}
-
-static const GUID *cmyk_format(void) {
-    static GUID format;
-    format = format_of_code(0x1c);
-    return &format;
-}
-
-/* CMYK の絵を源にした WriteSource と、その 90 度の回転。 */
-static void sourced(DWORD w, DWORD h, DWORD turn) {
-    void *bitmap = NULL;
-    GUID format = *cmyk_format();
-    OPTION options[1] = {{0}};
-    VAR values[1] = {{0}};
-    DWORD stride = w * 4, i, seed = 1;
-    for (i = 0; i < sizeof target; i++) {
-        target[i] = 0;
-    }
-    for (i = 0; i < stride * h; i++) {
+    for (i = 0; i < stride * 16; i++) {
         seed = seed * 1103515245u + 12345u;
         img[i] = (unsigned char)(seed >> 16);
     }
-    line("sourced", (w << 16) | h);
-    line(" turn", turn);
-    called(" bitmap", CALL7(wic, 20, w, h, &format, stride, stride * h, img, &bitmap));
+    line("table", vt);
+    line(" count", count);
+    line(" code", code);
     opening(&JPEG_C);
-    options[0].name = L"BitmapTransform";
-    values[0].vt = 17;
-    values[0].value = turn;
-    CALL3(boxed, 4, 1, options, values);
-    CALL1(picture, F_INITIALIZE, boxed);
+    SetLastError(MARK);
+    called(" write", CALL3(boxed, 4, n, options, written));
+    called(" init", CALL1(picture, F_INITIALIZE, boxed));
+    CALL2(picture, F_SIZE, 16, 16);
     CALL1(picture, F_FORMAT, &format);
-    called(" source", CALL2(picture, 11, bitmap, NULL));
+    called(" pixels", CALL4(picture, F_PIXELS, 16, stride, stride * 16, img));
     called(" frame", CALL0(picture, F_COMMIT));
     CALL0(made, 11);
     line(" length", where());
     bytes(" file", target, where() < 4096 ? where() : 0);
     shutting();
-    CALL0(bitmap, 2);
+}
+
+static DWORD where(void) {
+    DWORD at[2] = {0, 0};
+    CALL4(stream, STREAM_SEEK, 0, 0, 1, at);
+    return at[0];
+}
+
+static const unsigned char counts_dc[16] = {0, 2, 3, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0};
+
+static DWORD dc_table(void) {
+    DWORD i;
+    for (i = 0; i < 16; i++) {
+        hv[i] = counts_dc[i];
+    }
+    for (i = 0; i < 12; i++) {
+        hv[16 + i] = (unsigned char)(11 - i);
+    }
+    return 28;
 }
 
 void entry(void) {
+    int i;
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     wic = factory();
-    cmyk(8, 8, 0, 0, -1, 0x1c);
-    cmyk(16, 16, 1, 0, -1, 0x1c);
-    cmyk(13, 9, 2, 3, -1, 0x1c);
-    cmyk(17, 9, 2, 0, 0.5f, 0x1c);
-    bare = 1;
-    dense = 1;
-    cmyk(8, 8, 2, 0, -1, 0x1c);
-    sourced(9, 5, 4);
-    sourced(9, 5, 1);
+    for (i = 0; i < 130; i++) {
+        tv[i] = i + 1;
+    }
+    tabled(L"Luminance", 0x2003, 4, tv, 64, -1, 0x0c, 0);
+    tabled(L"Chrominance", 0x2003, 4, tv, 64, -1, 0x0c, 0);
+    tabled(L"Luminance", 0x2003, 4, tv, 64, 0.5f, 0x0c, 0);
+    tabled(L"Luminance", 0x2003, 4, tv, 64, 0.25f, 0x0c, 5);
+    tabled(L"Luminance", 0x2003, 4, tv, 63, -1, 0x0c, 0);
+    tabled(L"Luminance", 0x2003, 4, tv, 65, -1, 0x0c, 0);
+    tabled(L"Luminance", 0x2003, 4, tv, 0, -1, 0x0c, 0);
+    tv[0] = 0;
+    tv[1] = 300;
+    tv[2] = -1;
+    tv[3] = 70000;
+    tabled(L"Luminance", 0x2003, 4, tv, 64, -1, 0x0c, 0);
+    tabled(L"Luminance", 0x2003, 4, tv, 64, 1.0f, 0x0c, 0);
+    tabled(L"Chrominance", 0x2003, 4, tv, 64, -1, 0x08, 0);
+    for (i = 0; i < 130; i++) {
+        tv[i] = 16;
+    }
+    tabled(L"JpegLumaDcHuffmanTable", 0x2011, 1, hv, dc_table(), -1, 0x0c, 0);
+    tabled(L"JpegChromaDcHuffmanTable", 0x2011, 1, hv, dc_table(), -1, 0x0c, 0);
+    tabled(L"JpegLumaDcHuffmanTable", 0x2011, 1, hv, 27, -1, 0x0c, 0);
+    tabled(L"JpegLumaDcHuffmanTable", 0x2011, 1, hv, 16, -1, 0x0c, 0);
+    tabled(L"JpegLumaDcHuffmanTable", 0x2011, 1, hv, 40, -1, 0x0c, 0);
     ExitProcess(42);
 }

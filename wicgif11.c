@@ -434,6 +434,7 @@ static const DWORD SETS[][4] = {
     {0xff000000, 0xffff0000, 0xff00ff00, 0xff0000ff},
     {0xffffffff, 0x00808080, 0xff0000ff, 0xff123456},
     {0xff654321, 0xffff00ff, 0xff00ffff, 0xffffff00},
+    {0xff000000, 0x00ff0000, 0xff00ff00, 0xff0000ff},
 };
 
 static void set_global(DWORD set) {
@@ -493,38 +494,13 @@ static void screen(const char *name, DWORD w, DWORD h, DWORD w2, DWORD h2, DWORD
 }
 
 
-static void offset_screen(void) {
-    plain("offset");
-    closed();
-    stream = encoder = frame = bag = NULL;
-    clear();
-    CALL1(wic, NEW_STREAM, &stream);
-    CALL2(stream, STREAM_FROM_MEMORY, target, sizeof target);
-    CALL4(stream, STREAM_SEEK, 16, 0, 0, NULL);
-    CALL3(wic, ENCODER, &GIF, NULL, &encoder);
-    CALL2(encoder, ENC_INITIALIZE, stream, 2);
-    CALL2(encoder, ENC_FRAME, &frame, &bag);
-    SetLastError(MARK);
-    fill_pixels(4);
-    one_frame(1, 5, 2);
-    called(" framecommit", CALL0(frame, F_COMMIT));
-    next_frame();
-    one_frame(1, 2, 5);
-    called(" framecommit", CALL0(frame, F_COMMIT));
-    CALL4(stream, STREAM_SEEK, 0, 0, 0, NULL);
-    called(" commit", CALL0(encoder, ENC_COMMIT));
-    file();
-    bytes(" all", target, 96);
-    closed();
-}
-
 void entry(void) {
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     wic = factory();
-    frames("own-shared-none", 2, 0, 1, 2, 0);
-    frames("stale-is-global", 2, 1, 1, 0, 4);
-    frames("own-later-none-none", 2, 3, 1, 0, 0);
-    offset_screen();
+    frames("shared-clear-then-none", 1, 0, 4, 0, 4);
+    frames("clear-shared-none", 1, 0, 2, 1, 0);
+    frames("shared-clear-shared-none", 1, 0, 4, 1, 0);
+    frames("own-none-shared-clear", 1, 0, 3, 0, 4);
     RELEASE(wic);
     ExitProcess(42);
 }

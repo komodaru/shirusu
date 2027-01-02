@@ -492,17 +492,39 @@ static void screen(const char *name, DWORD w, DWORD h, DWORD w2, DWORD h2, DWORD
     finish();
 }
 
+
+static void offset_screen(void) {
+    plain("offset");
+    closed();
+    stream = encoder = frame = bag = NULL;
+    clear();
+    CALL1(wic, NEW_STREAM, &stream);
+    CALL2(stream, STREAM_FROM_MEMORY, target, sizeof target);
+    CALL4(stream, STREAM_SEEK, 16, 0, 0, NULL);
+    CALL3(wic, ENCODER, &GIF, NULL, &encoder);
+    CALL2(encoder, ENC_INITIALIZE, stream, 2);
+    CALL2(encoder, ENC_FRAME, &frame, &bag);
+    SetLastError(MARK);
+    fill_pixels(4);
+    one_frame(1, 5, 2);
+    called(" framecommit", CALL0(frame, F_COMMIT));
+    next_frame();
+    one_frame(1, 2, 5);
+    called(" framecommit", CALL0(frame, F_COMMIT));
+    CALL4(stream, STREAM_SEEK, 0, 0, 0, NULL);
+    called(" commit", CALL0(encoder, ENC_COMMIT));
+    file();
+    bytes(" all", target, 96);
+    closed();
+}
+
 void entry(void) {
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     wic = factory();
-    frames("own-then-none", 2, 0, 1, 0, 4);
-    frames("same-then-none", 1, 0, 1, 0, 4);
-    frames("clear-then-none", 1, 0, 2, 0, 4);
-    frames("none-then-later", 0, 3, 1, 0, 4);
-    frames("two-then-none", 2, 0, 1, 3, 0);
-    frames("none-none", 2, 0, 1, 0, 0);
-    frames("shared-then-changed", 1, 2, 1, 0, 4);
-    screen("screen", 5, 2, 2, 5, 3, 3);
+    frames("own-shared-none", 2, 0, 1, 2, 0);
+    frames("stale-is-global", 2, 1, 1, 0, 4);
+    frames("own-later-none-none", 2, 3, 1, 0, 0);
+    offset_screen();
     RELEASE(wic);
     ExitProcess(42);
 }

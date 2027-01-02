@@ -174,125 +174,96 @@ static unsigned char data[700];
 
 void entry(void) {
     static unsigned char netscape[] = "NETSCAPE2.0";
-    void *writer = NULL, *global = NULL;
-    DWORD i, n;
+    static unsigned char other[] = "OTHERAPP1.0";
+    static unsigned char loop[] = {3, 1, 5, 0, 0};
+    static const DWORD CLEARED[] = {0xff000000, 0xffff0000, 0x00000000, 0xff0000ff};
+    void *writer = NULL, *global = NULL, *cleared;
+    DWORD i;
+    UINT refs;
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     wic = factory();
     for (i = 0; i < 4; i++) {
         wide[i] = (unsigned char)i;
     }
+    cleared = made_palette(CLEARED, 4);
 
-    /* Application の長さと Data の形 */
-    begin("app-lengths", &writer);
-    vec(writer, " a10", L"/appext/Application", netscape, 10);
-    vec(writer, " a12", L"/appext/Application", netscape, 12);
-    vec(writer, " a11", L"/appext/Application", netscape, 11);
-    for (n = 0; n < 8; n++) {
-        static unsigned char t[8][6] = {{0}, {1, 7}, {2, 7, 8}, {2, 7}, {1, 7, 0}, {1, 7, 1, 8}, {3, 1, 5, 0}, {0, 0}};
-        static DWORD len[8] = {1, 2, 3, 2, 3, 4, 4, 2};
-        line("case", n);
-        vec(writer, " data", L"/appext/Data", t[n], len[n]);
-    }
-    vec(writer, " empty", L"/appext/Data", data, 0);
-    closed();
-
-    begin("app-only", &writer);
-    vec(writer, " a", L"/appext/Application", netscape, 11);
-    one_frame();
-    finish();
-
-    begin("data-only", &writer);
-    {
-        static unsigned char t[] = {1, 7, 1, 8};
-        vec(writer, " d", L"/appext/Data", t, 4);
-    }
-    one_frame();
-    finish();
-
-    begin("data-long", &writer);
-    data[0] = 255;
-    for (i = 1; i < 256; i++) {
-        data[i] = 9;
-    }
-    data[256] = 2;
-    data[257] = 4;
-    data[258] = 5;
-    vec(writer, " d", L"/appext/Data", data, 259);
-    vec(writer, " a", L"/appext/Application", netscape, 11);
-    one_frame();
-    finish();
-
-    /* 順: 後から決めた塊の並び */
-    begin("order", &writer);
-    set(writer, " comment", L"/commentext/TextEntry", 30, (DWORD)"c1", 0);
+    begin("comment-app-delay", &writer);
+    set(writer, " comment", L"/commentext/TextEntry", 30, (DWORD)"c", 0);
+    vec(writer, " d", L"/appext/Data", loop, 5);
     vec(writer, " a", L"/appext/Application", netscape, 11);
     set(writer, " delay", L"/grctlext/Delay", 18, 7, 0);
-    set(writer, " interlace", L"/imgdesc/InterlaceFlag", 11, 0xffff, 0);
     one_frame();
     finish();
 
-    begin("order2", &writer);
-    set(writer, " delay", L"/grctlext/Delay", 18, 7, 0);
-    set(writer, " comment", L"/commentext/TextEntry", 30, (DWORD)"c2", 0);
-    set(writer, " comment", L"/commentext/TextEntry", 30, (DWORD)"c3", 0);
-    set(writer, " second", L"/[1]commentext/TextEntry", 30, (DWORD)"c4", 0);
+    begin("app-comment-app2", &writer);
+    vec(writer, " a", L"/appext/Application", netscape, 11);
+    vec(writer, " d", L"/appext/Data", loop, 5);
+    set(writer, " comment", L"/commentext/TextEntry", 30, (DWORD)"c", 0);
+    vec(writer, " a1", L"/[1]appext/Application", other, 11);
+    vec(writer, " d1", L"/[1]appext/Data", loop, 5);
+    vec(writer, " a0", L"/appext/Application", other, 11);
     one_frame();
     finish();
 
-    begin("gce", &writer);
-    set(writer, " disposal", L"/grctlext/Disposal", 17, 9, 0);
-    set(writer, " input", L"/grctlext/UserInputFlag", 11, 0xffff, 0);
-    set(writer, " flag", L"/grctlext/TransparencyFlag", 11, 0xffff, 0);
-    set(writer, " index", L"/grctlext/TransparentColorIndex", 17, 200, 0);
-    one_frame();
-    finish();
-
-    begin("desc", &writer);
-    set(writer, " width", L"/imgdesc/Width", 18, 7, 0);
-    set(writer, " height", L"/imgdesc/Height", 18, 8, 0);
-    set(writer, " lct", L"/imgdesc/LocalColorTableFlag", 11, 0, 0);
-    set(writer, " size", L"/imgdesc/LocalColorTableSize", 17, 5, 0);
-    set(writer, " sort", L"/imgdesc/SortFlag", 11, 0xffff, 0);
-    one_frame();
-    finish();
-
-    plain("screen");
-    called(" get", CALL1(encoder, 12, &global));
-    set(global, " flag", L"/logscrdesc/GlobalColorTableFlag", 11, 0xffff, 0);
-    set(global, " res", L"/logscrdesc/ColorResolution", 17, 5, 0);
-    set(global, " sort", L"/logscrdesc/SortFlag", 11, 0xffff, 0);
-    set(global, " tsize", L"/logscrdesc/GlobalColorTableSize", 17, 3, 0);
-    set(global, " back", L"/logscrdesc/BackgroundColorIndex", 17, 3, 0);
-    set(global, " aspect", L"/logscrdesc/PixelAspectRatio", 17, 49, 0);
-    set(global, " height", L"/logscrdesc/Height", 18, 11, 0);
-    CALL1(frame, F_INITIALIZE, bag);
-    one_frame();
-    finish();
-
-    plain("remove");
-    CALL1(encoder, 12, &global);
+    plain("transparent-frame");
     CALL1(frame, F_INITIALIZE, bag);
     CALL1(frame, 13, &writer);
     set(writer, " delay", L"/grctlext/Delay", 18, 7, 0);
-    set(writer, " comment", L"/commentext/TextEntry", 30, (DWORD)"c5", 0);
-    called(" remove-item", CALL1(writer, 8, L"/grctlext/Delay"));
-    called(" remove-block", CALL1(writer, 8, L"/commentext"));
-    called(" remove-none", CALL1(writer, 8, L"/appext"));
-    set(global, " delay", L"/grctlext/Delay", 18, 5, 0);
+    CALL1(frame, F_PALETTE, cleared);
     one_frame();
     finish();
 
-    plain("two-frames");
-    CALL1(encoder, 12, &global);
-    set(global, " comment", L"/commentext/TextEntry", 30, (DWORD)"g", 0);
+    plain("transparent-override");
     CALL1(frame, F_INITIALIZE, bag);
+    CALL1(frame, F_PALETTE, cleared);
+    CALL1(frame, 13, &writer);
+    set(writer, " flag", L"/grctlext/TransparencyFlag", 11, 0, 0);
+    set(writer, " index", L"/grctlext/TransparentColorIndex", 17, 1, 0);
+    one_frame();
+    finish();
+
+    plain("transparent-index-only");
+    CALL1(frame, F_INITIALIZE, bag);
+    CALL1(frame, F_PALETTE, cleared);
+    CALL1(frame, 13, &writer);
+    set(writer, " index", L"/grctlext/TransparentColorIndex", 17, 1, 0);
+    one_frame();
+    finish();
+
+    plain("global-transparent-and-delay");
+    CALL1(encoder, 7, cleared);
+    CALL1(encoder, 12, &global);
+    set(global, " delay", L"/grctlext/Delay", 18, 5, 0);
+    CALL1(frame, F_INITIALIZE, bag);
+    CALL1(frame, 13, &writer);
+    set(writer, " disposal", L"/grctlext/Disposal", 17, 1, 0);
+    CALL2(frame, F_SIZE, 2, 2);
+    CALL4(frame, 10, 2, 2, 4, wide);
+    finish();
+
+    begin("after-two", &writer);
+    set(writer, " delay", L"/grctlext/Delay", 18, 7, 0);
     one_frame();
     CALL0(frame, F_COMMIT);
-    set(global, " late", L"/appext/Application", 0x1011, 11, (DWORD)netscape);
     CALL2(encoder, ENC_FRAME, &frame, &bag);
     CALL1(frame, F_INITIALIZE, bag);
-    CALL1(frame, 13, &writer);
-    set(writer, " delay", L"/grctlext/Delay", 18, 9, 0);
+    one_frame();
+    finish();
+
+    begin("lifetime", &writer);
+    refs = CALL0(writer, 1);
+    line(" addref", refs);
+    refs = CALL0(writer, 2);
+    line(" release", refs);
+    {
+        void *second = NULL;
+        CALL1(frame, 13, &second);
+        line(" same", second == writer);
+        refs = CALL0(second, 2);
+        line(" release2", refs);
+    }
+    set(writer, " delay", L"/grctlext/Delay", 18, 7, 0);
+    line(" release1", CALL0(writer, 2));
     one_frame();
     finish();
     RELEASE(wic);

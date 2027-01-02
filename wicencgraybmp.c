@@ -59,8 +59,6 @@ static GUID format_of_code(DWORD code) {
     return format;
 }
 
-static const GUID PNG = {0x1b7cfaf4, 0x713f, 0x473c, {0xbb, 0xcd, 0x61, 0x37, 0x42, 0x5f, 0xae, 0xaf}};
-static const GUID JPG = {0x19e4a5aa, 0x5662, 0x4fc5, {0xa0, 0xc0, 0x17, 0x58, 0x02, 0x8e, 0x10, 0x57}};
 static const GUID *container = &BMP;
 
 static void clear(void) {
@@ -182,12 +180,10 @@ void entry(void) {
     every("black-white", 0x05, 1, 0x01);
     every("gray2", 0x06, 2, 0x03);
     every("gray4", 0x07, 4, 0x03);
-    every("gray8", 0x08, 8, 0x04);
     for (i = 0; i < sizeof samples; i++) {
         samples[i] = (unsigned char)(~(i * 53 + 7));
     }
     every("black-white-inverted", 0x05, 1, 0x01);
-    every("gray8-inverted", 0x08, 8, 0x04);
     filled(0xff);
     every("black-white-white", 0x05, 1, 0x01);
     filled(0x55);

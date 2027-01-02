@@ -57,7 +57,7 @@ static const GUID OTHERS[] = {
     {0x00de6b9a, 0xc101, 0x434b, {0xb5, 0x02, 0xd0, 0x16, 0x5e, 0xe1, 0x12, 0x2c}},
     {0x58ad26c2, 0xc623, 0x4d9d, {0xb3, 0x20, 0x38, 0x7e, 0x49, 0xf8, 0xc4, 0x42}}};
 
-static unsigned char target[65536];
+static unsigned char target[1048576];
 static unsigned char pixels[256];
 static void *stream, *encoder, *frame, *bag;
 
@@ -215,19 +215,90 @@ static void chosen_formats(void) {
     }
 }
 
+static unsigned char large[600 * 3 * 400];
+
+static void timing(DWORD code, DWORD w, DWORD h, DWORD bpp, DWORD step, int noisy) {
+    GUID format = format_of_code(code);
+    DWORD stride = (w * bpp + 7) / 8, done, i;
+    unsigned seed = 1;
+    for (i = 0; i < stride * h; i++) {
+        seed = seed * 1103515245u + 12345u;
+        large[i] = noisy ? (unsigned char)(seed >> 16) : (unsigned char)(i / 7);
+    }
+    start("timing");
+    line(" code", code);
+    line(" w", w);
+    line(" h", h);
+    line(" step", step);
+    line(" noisy", noisy);
+    opened();
+    CALL1(frame, F_INITIALIZE, bag);
+    CALL2(frame, F_SIZE, w, h);
+    CALL1(frame, F_FORMAT, &format);
+    for (done = 0; done < h; done += step) {
+        DWORD lines = h - done < step ? h - done : step;
+        CALL4(frame, F_PIXELS, lines, stride, stride * lines, large + done * stride);
+        line(" at", position());
+    }
+    called(" framecommit", CALL0(frame, F_COMMIT));
+    line(" at", position());
+    called(" commit", CALL0(encoder, ENC_COMMIT));
+    line(" at", position());
+    closed();
+}
+
+static void resolution(double x, double y) {
+    const DWORD *a = (const DWORD *)&x, *b = (const DWORD *)&y;
+    GUID format = format_of_code(0x0c);
+    start("resolution");
+    opened();
+    CALL1(frame, F_INITIALIZE, bag);
+    CALL2(frame, F_SIZE, 3, 2);
+    CALL1(frame, F_FORMAT, &format);
+    called(" set", CALL4(frame, F_RESOLUTION, a[0], a[1], b[0], b[1]));
+    called(" pixels", write_lines(2, 12, 24));
+    finish();
+}
+
 void entry(void) {
-    DWORD p;
+    DWORD i;
+    static const double dpi[] = {96.0, 72.0, 96.5, 96.49, 0.4, 0.5, 1.0, 65535.0, 65536.0, 1e9, 0.0, -1.0};
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     wic = factory();
-    chosen_formats();
-    for (p = 0; p < 3; p++) {
-        one(0x0c, 8, 8, 24, p);
-        one(0x0c, 16, 16, 24, p);
-        one(0x08, 8, 8, 8, p);
+    for (i = 0; i < sizeof pixels; i++) {
+        pixels[i] = (unsigned char)(i * 37 + 11);
     }
-    one(0x0c, 1, 1, 24, 2);
-    one(0x0c, 17, 9, 24, 2);
-    one(0x0c, 64, 40, 24, 2);
-    one(0x08, 17, 9, 8, 2);
+    timing(0x0c, 600, 400, 24, 400, 1);
+    timing(0x0c, 600, 400, 24, 8, 1);
+    timing(0x0c, 600, 400, 24, 16, 1);
+    timing(0x0c, 600, 400, 24, 7, 1);
+    timing(0x08, 600, 400, 8, 8, 1);
+    timing(0x0c, 16, 400, 24, 1, 0);
+    for (i = 0; i < sizeof dpi / sizeof *dpi; i++) {
+        resolution(dpi[i], dpi[i]);
+    }
+    resolution(100.0, 200.0);
+    {
+        start("empty");
+        opened();
+        CALL1(frame, F_INITIALIZE, bag);
+        called(" framecommit", CALL0(frame, F_COMMIT));
+        called(" commit", CALL0(encoder, ENC_COMMIT));
+        file();
+        closed();
+        start("unfinished");
+        opened();
+        CALL1(frame, F_INITIALIZE, bag);
+        CALL2(frame, F_SIZE, 3, 3);
+        {
+            GUID format = format_of_code(0x0c);
+            CALL1(frame, F_FORMAT, &format);
+        }
+        called(" pixels", write_lines(2, 12, 24));
+        called(" framecommit", CALL0(frame, F_COMMIT));
+        called(" commit", CALL0(encoder, ENC_COMMIT));
+        file();
+        closed();
+    }
     ExitProcess(42);
 }

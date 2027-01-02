@@ -324,7 +324,7 @@ static void palettes(void) {
 }
 
 static void resolutions(void) {
-    static const double dpis[] = {96.012, 119.9896, 2540.0, 25.4, 0.0508, 1000000.0127, 100000000.0, 200000000.0, 1e30, -0.0, -0.001, 0.0000001};
+    static const double dpis[] = {84758.63032002954, 43844.97060569215, 86114.78519924716, 1.1920928955078125e-7, 1.19e-7, 1.2e-7, 1.19209289e-7, 0.0, 1e39, 96.0, -1e-30, 3.5e38};
     DWORD i;
     start("resolutions");
     for (i = 0; i < 12; i++) {
@@ -342,17 +342,16 @@ static void nan_resolution(void) {
     opened();
     ready(0x0c, 1, 1);
     called(" nan", CALL4(frame, F_RESOLUTION, 0, 0x7ff80000, 0, 0x40580000));
-    called(" inf", CALL4(frame, F_RESOLUTION, 0, 0x7ff00000, 0, 0x40580000));
     called(" pixels", write_lines(1, 4, 4));
     finish();
 }
 
 static void sizes(void) {
-    static const DWORD sides[][2] = {{1, 1}, {0x10000000, 0x10000000}, {0x40000000, 1}, {1, 0x40000000}, {0x7fffffff, 1}, {0x80000000u, 1}, {1, 0x80000000u}, {0x10000, 0x10000}};
+    static const DWORD sides[][2] = {{0x100000, 1}, {0x1000000, 1}, {0x2000000, 1}, {0x7ffffff, 1}, {0x8000000, 1}, {1, 0x1000000}, {1, 0x7fffffff}, {100000, 100000}, {0x8000, 0x8000}, {0xffff, 0xffff}, {0x10000, 1}, {0x10001, 1}, {1, 0x10001}, {40000, 40000}, {0x5000, 0x10000}, {0x7fffff, 1}};
     DWORD i;
     GUID format;
     start("sizes");
-    for (i = 0; i < 8; i++) {
+    for (i = 0; i < 16; i++) {
         line("case", i);
         opened();
         CALL1(frame, F_INITIALIZE, bag);
@@ -360,12 +359,14 @@ static void sizes(void) {
         called(" size", CALL2(frame, F_SIZE, sides[i][0], sides[i][1]));
         format = format_of_code(0x0c);
         called(" format", CALL1(frame, F_FORMAT, &format));
-        called(" pixels", write_lines(1, 12, 12));
+        format = format_of_code(0x05);
+        called(" format1", CALL1(frame, F_FORMAT, &format));
+        called(" size-again", CALL2(frame, F_SIZE, sides[i][0], sides[i][1]));
         closed();
     }
 }
 
-static void other_palettes(void) {
+__attribute__((unused)) static void other_palettes(void) {
     static const DWORD codes[] = {0x05, 0x06, 0x07, 0x08, 0x0b, 0x0f, 0x15, 0x16};
     DWORD i;
     start("other-palettes");
@@ -789,6 +790,5 @@ void entry(void) {
     resolutions();
     nan_resolution();
     sizes();
-    other_palettes();
     ExitProcess(42);
 }

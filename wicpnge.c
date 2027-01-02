@@ -4,8 +4,8 @@
 IMPORT HRESULT WINAPI CreateStreamOnHGlobal(HANDLE memory, int delete_on_release, void **stream);
 
 static const GUID PNG = {0x1b7cfaf4, 0x713f, 0x473c, {0xbb, 0xcd, 0x61, 0x37, 0x42, 0x5f, 0xae, 0xaf}};
-static unsigned char target[65536];
-static unsigned char pixels[65536];
+static unsigned char target[131072];
+static unsigned char pixels[131072];
 static DWORD seed;
 
 static unsigned char noise(void) {
@@ -63,7 +63,7 @@ static void save(const char *label, DWORD code, DWORD w, DWORD h, DWORD bits, DW
     show(" commit", CALL0(encoder, 11));
     CALL4(stream, STREAM_SEEK, 0, 0, 1, at);
     line(" length", at[0]);
-    bytes(" file", target, at[0] > 3000 ? 3000 : at[0]);
+    bytes(" file", target, at[0] > 60000 ? 60000 : at[0]);
     RELEASE(bag);
     RELEASE(frame);
     RELEASE(encoder);

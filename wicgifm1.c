@@ -140,6 +140,7 @@ static unsigned char wide[8192];
 static unsigned char out8[1024];
 static unsigned char bgr[4096];
 
+typedef unsigned short WCHAR;
 typedef struct { unsigned short vt, r1, r2, r3; DWORD lo, hi; } VAR;
 static unsigned char blob[64];
 

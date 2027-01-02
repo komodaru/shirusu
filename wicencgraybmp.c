@@ -1,4 +1,4 @@
-/* WriteSource に灰色の絵を渡した書き出し。24bppBGR・32bppBGRA・8bppGray への読み替えと JPEG を測る。 */
+/* 灰色の絵を索引の BMP に WriteSource で書き出す。作られるパレット、分けた呼び出し、矩形を測る。 */
 #include "wicfile.h"
 
 IMPORT HRESULT WINAPI CreateStreamOnHGlobal(HANDLE memory, int delete_on_release, void **stream);
@@ -142,29 +142,34 @@ static void framed(DWORD set, DWORD code, DWORD fw, DWORD fh) {
     SetLastError(MARK);
 }
 
-static void run(const char *name, void *source, DWORD which, DWORD code) {
-    static const GUID *const CONTAINERS[] = {&BMP, &PNG, &JPG};
-    container = CONTAINERS[which];
+static void run(const char *name, void *source, DWORD code, const int *first, const int *second) {
+    container = &BMP;
     start(name);
-    line("container", which);
     line("to", code);
     framed(code == 0 ? 0 : 2, code, 0, 0);
-    source_written(source, NULL);
+    source_written(source, first);
+    if (second != NULL) {
+        source_written(source, second);
+    }
     finish();
 }
 
-static void every(const char *name, DWORD code, DWORD bits) {
+static void every(const char *name, DWORD code, DWORD bits, DWORD depth) {
+    static const int top[] = {0, 0, 5, 1}, rest[] = {0, 1, 5, 2};
     void *source = bitmap_of(code, 5, 3, bits);
-    DWORD i;
-    for (i = 0; i < 2; i++) {
-        run(name, source, i, 0x0c);
-        run(name, source, i, 0x0f);
-    }
-    run(name, source, 1, 0);
-    run(name, source, 1, 0x08);
-    run(name, source, 2, 0);
-    run(name, source, 2, 0x0c);
+    run(name, source, 0, NULL, NULL);
+    run(name, source, depth, NULL, NULL);
+    run(name, source, 0x04, NULL, NULL);
+    run(name, source, 0, top, rest);
+    run(name, source, 0, rest, NULL);
     RELEASE(source);
+}
+
+static void filled(unsigned char value) {
+    DWORD i;
+    for (i = 0; i < sizeof samples; i++) {
+        samples[i] = value;
+    }
 }
 
 void entry(void) {
@@ -174,11 +179,19 @@ void entry(void) {
     for (i = 0; i < sizeof samples; i++) {
         samples[i] = (unsigned char)(i * 53 + 7);
     }
-    every("black-white", 0x05, 1);
-    every("gray2", 0x06, 2);
-    every("gray4", 0x07, 4);
-    every("gray8", 0x08, 8);
-    every("gray16", 0x0b, 16);
+    every("black-white", 0x05, 1, 0x01);
+    every("gray2", 0x06, 2, 0x03);
+    every("gray4", 0x07, 4, 0x03);
+    every("gray8", 0x08, 8, 0x04);
+    for (i = 0; i < sizeof samples; i++) {
+        samples[i] = (unsigned char)(~(i * 53 + 7));
+    }
+    every("black-white-inverted", 0x05, 1, 0x01);
+    every("gray8-inverted", 0x08, 8, 0x04);
+    filled(0xff);
+    every("black-white-white", 0x05, 1, 0x01);
+    filled(0x55);
+    every("gray2-one", 0x06, 2, 0x03);
     RELEASE(wic);
     ExitProcess(42);
 }

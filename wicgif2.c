@@ -175,6 +175,11 @@ static void frame_in(DWORD w, DWORD h, DWORD colors, void *local, DWORD seed, DW
     if (local != NULL) {
         called(" palette", CALL1(frame, F_PALETTE, local));
     }
+    {
+        GUID format = format_of_code(0x04);
+        CALL1(frame, F_FORMAT, &format);
+        SetLastError(MARK);
+    }
     for (i = 0; i < parts; i++) {
         DWORD lines = h / parts;
         called(" pixels", CALL4(frame, F_PIXELS, lines, w, w * lines, pixels + at));

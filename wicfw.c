@@ -2,8 +2,9 @@
 #include "wicfile.h"
 
 #define FILE_NAME "wicfw.tmp"
-static const WCHAR name[] = L"wicfw.tmp";
-static const WCHAR nowhere[] = L"nodir\\wicfw.tmp";
+IMPORT BOOL WINAPI SetFileAttributesA(const char *name, DWORD attributes);
+static const unsigned short name[] = L"wicfw.tmp";
+static const unsigned short nowhere[] = L"nodir\\wicfw.tmp";
 static unsigned char back[256];
 
 static void on_disk(const char *label) {

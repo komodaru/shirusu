@@ -57,7 +57,7 @@ static GUID format_of_code(DWORD code) {
     return format;
 }
 
-static unsigned char img[64 * 64 * 4];
+static unsigned char img[512 * 512 * 3];
 
 typedef unsigned short wchar_t;
 typedef struct { DWORD type; unsigned short vt, cf; DWORD hint; wchar_t *name; BYTE clsid[16]; } OPTION;
@@ -114,67 +114,87 @@ static void read_one(const wchar_t *name) {
     shown(&value);
 }
 
-static void run(const GUID *container, const wchar_t *name, unsigned short vt, DWORD low, DWORD code, DWORD w, DWORD h, DWORD bits, DWORD step) {
+static DWORD where(void) {
+    DWORD at[2] = {0, 0};
+    CALL4(backing, STREAM_SEEK, 0, 0, 1, at);
+    return at[0];
+}
+
+static unsigned char big[1 << 20];
+
+static void large(DWORD w, DWORD h, DWORD step) {
+    GUID format = format_of_code(0x0c);
     OPTION option = {0};
-    VAR value = {0, 0, 0, 0, 0, 0};
-    GUID format = format_of_code(code);
-    DWORD at[2] = {0, 0}, stride = (w * bits + 7) / 8, i, y;
-    option.name = (wchar_t *)name;
-    value.vt = vt;
-    value.value = low;
-    put("case ");
-    put_name(name);
-    put("\r\n");
-    line(" value", low);
-    line(" code", code);
-    line(" size", (w << 16) | h);
+    VAR value = {11, 0, 0, 0, 0xffff, 0};
+    DWORD stride = w * 3, i, y, seed = 1;
+    option.name = L"InterlaceOption";
+    line("large", (w << 16) | h);
     line(" step", step);
-    for (i = 0; i < sizeof target; i++) {
-        target[i] = 0;
+    for (i = 0; i < stride * h; i++) {
+        seed = seed * 1103515245u + 12345u;
+        img[i] = (unsigned char)(seed >> 16);
     }
-    for (i = 0; i < sizeof img; i++) {
-        img[i] = (unsigned char)((i % (stride ? stride : 1)) * 3 + i / (stride ? stride : 1) * 7 + ((i * i) >> 6));
-    }
-    opening(container);
-    called(" write", CALL3(boxed, 4, 1, &option, &value));
-    called(" initialize", CALL1(picture, F_INITIALIZE, boxed));
+    CALL1(wic, NEW_STREAM, &backing);
+    CALL2(backing, STREAM_FROM_MEMORY, big, sizeof big);
+    CALL3(wic, 8, &PNG_C, NULL, &made);
+    CALL2(made, 3, backing, 2);
+    CALL2(made, 10, &picture, &boxed);
+    CALL3(boxed, 4, 1, &option, &value);
+    CALL1(picture, F_INITIALIZE, boxed);
     CALL2(picture, F_SIZE, w, h);
     CALL1(picture, F_FORMAT, &format);
-    SetLastError(MARK);
     for (y = 0; y < h; y += step) {
         DWORD lines = h - y < step ? h - y : step;
-        called(" pixels", CALL4(picture, F_PIXELS, lines, stride, stride * lines, img + y * stride));
+        CALL4(picture, F_PIXELS, lines, stride, stride * lines, img + y * stride);
+        line(" pixels", where());
     }
-    called(" framecommit", CALL0(picture, F_COMMIT));
-    called(" commit", CALL0(made, 11));
-    CALL4(backing, STREAM_SEEK, 0, 0, 1, at);
-    line(" length", at[0]);
-    bytes(" file", target, at[0] < 2048 ? at[0] : 0);
+    CALL0(picture, F_COMMIT);
+    line(" framecommit", where());
+    CALL0(made, 11);
+    line(" commit", where());
+    shutting();
+}
+
+static void small(const GUID *container, const wchar_t *name, unsigned short vt, DWORD low, DWORD filter, DWORD code) {
+    OPTION options[2] = {{0}, {0}};
+    VAR values[2] = {{0}, {0}};
+    GUID format = format_of_code(code);
+    DWORD at, i, count = filter ? 2 : 1;
+    options[0].name = (wchar_t *)name;
+    values[0].vt = vt;
+    values[0].value = low;
+    options[1].name = L"FilterOption";
+    values[1].vt = 17;
+    values[1].value = filter;
+    line("small", low);
+    line(" filter", filter);
+    for (i = 0; i < 4096; i++) {
+        target[i] = 0;
+        img[i] = (unsigned char)((i % 48) * 3 + i / 48 * 7 + ((i * i) >> 6));
+    }
+    opening(container);
+    called(" write", CALL3(boxed, 4, count, options, values));
+    called(" initialize", CALL1(picture, F_INITIALIZE, boxed));
+    CALL2(picture, F_SIZE, 16, 8);
+    CALL1(picture, F_FORMAT, &format);
+    SetLastError(MARK);
+    called(" pixels", CALL4(picture, F_PIXELS, 8, 64, 512, img));
+    CALL0(picture, F_COMMIT);
+    CALL0(made, 11);
+    at = where();
+    line(" length", at);
+    bytes(" file", target, at < 2048 ? at : 0);
     shutting();
 }
 
 void entry(void) {
-    DWORD v;
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     wic = factory();
-    for (v = 0; v <= 6; v++) {
-        run(&PNG_C, L"FilterOption", 17, v, 0x0c, 16, 8, 24, 8);
-    }
-    for (v = 1; v <= 6; v++) {
-        run(&PNG_C, L"FilterOption", 17, v, 0x08, 9, 5, 8, 5);
-        run(&PNG_C, L"FilterOption", 17, v, 0x05, 17, 3, 1, 3);
-    }
-    run(&PNG_C, L"InterlaceOption", 11, 0xffff, 0x0c, 16, 8, 24, 8);
-    run(&PNG_C, L"InterlaceOption", 11, 0xffff, 0x0c, 16, 8, 24, 3);
-    run(&PNG_C, L"InterlaceOption", 11, 0xffff, 0x0c, 1, 1, 24, 1);
-    run(&PNG_C, L"InterlaceOption", 11, 0xffff, 0x0c, 3, 3, 24, 3);
-    run(&PNG_C, L"InterlaceOption", 11, 0xffff, 0x0c, 5, 9, 24, 9);
-    run(&PNG_C, L"InterlaceOption", 11, 0xffff, 0x08, 9, 9, 8, 9);
-    run(&PNG_C, L"InterlaceOption", 11, 0xffff, 0x05, 17, 11, 1, 11);
-    run(&PNG_C, L"InterlaceOption", 11, 1, 0x0c, 4, 4, 24, 4);
-    run(&BMP_C, L"EnableV5Header32bppBGRA", 11, 0xffff, 0x0f, 5, 3, 32, 3);
-    run(&BMP_C, L"EnableV5Header32bppBGRA", 11, 0xffff, 0x0c, 5, 3, 24, 3);
-    run(&BMP_C, L"EnableV5Header32bppBGRA", 11, 0xffff, 0x0e, 5, 3, 32, 3);
-    run(&BMP_C, L"EnableV5Header32bppBGRA", 11, 0, 0x0f, 5, 3, 32, 3);
+    small(&PNG_C, L"InterlaceOption", 11, 0xffff, 5, 0x0c);
+    small(&PNG_C, L"InterlaceOption", 11, 0xffff, 1, 0x0c);
+    small(&BMP_C, L"EnableV5Header32bppBGRA", 11, 1, 0, 0x0f);
+    large(300, 300, 300);
+    large(300, 300, 7);
+    large(512, 400, 100);
     ExitProcess(42);
 }

@@ -341,30 +341,50 @@ static void mixed(const char *name, DWORD source_code, DWORD bits, int source_fi
     RELEASE(source);
 }
 
+static void both(DWORD code, DWORD w, DWORD h, DWORD bits) {
+    DWORD stride = (w * bits + 7) / 8, y;
+    void *source;
+    for (y = 0; y < sizeof samples; y++) {
+        samples[y] = (unsigned char)(y * 53 + 7);
+    }
+    source = bitmap_of(code, w, h, bits);
+    start("pixels");
+    line("w", w);
+    line("h", h);
+    line("code", code);
+    framed(3, code, w, h);
+    called(" pixels", CALL4(frame, F_PIXELS, h, stride, stride * h, samples));
+    finish();
+    start("rows");
+    framed(3, code, w, h);
+    for (y = 0; y < h; y++) {
+        called(" pixels", CALL4(frame, F_PIXELS, 1, stride, stride, samples + y * stride));
+    }
+    finish();
+    start("source");
+    framed(3, code, w, h);
+    source_written(source, NULL);
+    finish();
+    start("source-again");
+    framed(3, code, w, h);
+    source_written(source, NULL);
+    finish();
+    RELEASE(source);
+}
+
 void entry(void) {
-    DWORD i;
-    unsigned seed = 1;
+    DWORD w;
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     wic = factory();
-    for (i = 0; i < sizeof smooth; i++) {
-        seed = seed * 1103515245u + 12345u;
-        smooth[i] = (unsigned char)((i % 120) / 2 + (i / 120) * 3 + ((seed >> 16) & 7));
+    both(0x0f, 5, 4, 32);
+    both(0x0c, 3, 2, 24);
+    both(0x15, 3, 2, 48);
+    for (w = 2; w <= 16; w++) {
+        both(0x0f, w, 4, 32);
     }
-    written("same24", 0x0c, 24, 0x0c);
-    written("same32", 0x0f, 32, 0x0f);
-    written("same8", 0x08 + 0, 8, 0x08);
-    written("samegray", 0x08, 8, 0x08);
-    written("same48", 0x15, 48, 0x15);
-    written("same16", 0x0b, 16, 0x0b);
-    written("c32to24", 0x0f, 32, 0x0c);
-    written("c24to32", 0x0c, 24, 0x0f);
-    written("c555to24", 0x09, 16, 0x0c);
-    written("cbgr32to24", 0x0e, 32, 0x0c);
-    written("crgbto24", 0x0d, 24, 0x0c);
-    mixed("pixels-first", 0x0c, 24, 0);
-    mixed("source-first", 0x0c, 24, 1);
-    mixed("pixels-then-conv", 0x0f, 32, 0);
-    mixed("conv-then-pixels", 0x0f, 32, 1);
+    both(0x0f, 30, 4, 32);
+    both(0x08, 20, 4, 8);
+    both(0x08, 60, 4, 8);
     RELEASE(wic);
     ExitProcess(42);
 }

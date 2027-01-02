@@ -1,4 +1,4 @@
-/* 書き込みで開いたファイルの流れ (IWICStream::InitializeFromFilename に GENERIC_WRITE)。 */
+/* 書くだけに開いたファイルの流れ (IWICStream::InitializeFromFilename に GENERIC_WRITE) と、そこへの BMP の書き出し。 */
 #include "wicfile.h"
 
 #define FILE_NAME "wicfw.tmp"
@@ -59,8 +59,6 @@ static void state(void *stream) {
         line("  size", stat[2]);
         line("  mode", stat[12]);
         line("  locks", stat[13]);
-        line("  mtime", stat[4] | stat[5]);
-        line("  atime", stat[8] | stat[9]);
     }
     CALL4(stream, STREAM_SEEK, 0, 0, 1, at);
     line("  at", at[0]);
@@ -187,16 +185,68 @@ static void failures(void) {
     RELEASE(stream);
 }
 
+static const GUID BMP = {0x0af1d87e, 0xfcfe, 0x4188, {0xbd, 0xeb, 0xa7, 0x90, 0x64, 0x71, 0xcb, 0xe3}};
+static const GUID BGR24 = {0x6fddc324, 0x4e03, 0x4bfe, {0xb1, 0x85, 0x3d, 0x77, 0x76, 0x8d, 0xc9, 0x0c}};
+
+/* 書くだけの流れの上の流れ・範囲と、そこからのデコーダー。 */
+static void wrapped(void) {
+    void *stream = fresh(), *over = fresh(), *decoder = FILL;
+    put("wrapped\r\n");
+    DeleteFileA(FILE_NAME);
+    called(" open", CALL2(stream, STREAM_FROM_FILE, name, 0x40000000u));
+    called(" over", CALL1(over, STREAM_FROM_STREAM, stream));
+    put_some(over, "over", 4);
+    state(over);
+    to(stream, 0, 0);
+    called(" decoder", CALL4(wic, DECODER_STREAM, stream, NULL, 0, &decoder));
+    line("  out", placed(decoder));
+    RELEASE(over);
+    sharing();
+    RELEASE(stream);
+    on_disk(" closed");
+}
+
+/* BMP を二行ずつ書き出し、開いている間と閉じた後のディスク。 */
+static void encoding(void) {
+    static const unsigned char rows[] = {1, 2, 3, 4, 5, 6, 0, 0, 7, 8, 9, 10, 11, 12, 0, 0};
+    void *stream = fresh(), *encoder = NULL, *frame = NULL, *bag = NULL;
+    GUID format = BGR24;
+    put("encoding\r\n");
+    DeleteFileA(FILE_NAME);
+    called(" open", CALL2(stream, STREAM_FROM_FILE, name, 0x40000000u));
+    CALL3(wic, 8, &BMP, NULL, &encoder);
+    SetLastError(MARK);
+    show(" initialize", CALL2(encoder, 3, stream, 2));
+    CALL2(encoder, 10, &frame, &bag);
+    CALL1(frame, 3, bag);
+    CALL2(frame, 4, 2, 3);
+    CALL1(frame, 6, &format);
+    SetLastError(MARK);
+    show(" first", CALL4(frame, 10, 2, 8, 16, rows));
+    state(stream);
+    show(" last", CALL4(frame, 10, 1, 8, 8, rows));
+    state(stream);
+    show(" framecommit", CALL0(frame, 12));
+    show(" commit", CALL0(encoder, 11));
+    state(stream);
+    RELEASE(bag);
+    RELEASE(frame);
+    RELEASE(encoder);
+    state(stream);
+    RELEASE(stream);
+    on_disk(" closed");
+}
+
 void entry(void) {
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     wic = factory();
     session("write new", 0x40000000u, 0);
     session("write existing", 0x40000000u, 1);
-    session("both new", 0xc0000000u, 0);
-    session("both existing", 0xc0000000u, 1);
     session("generic all", 0x10000000u, 1);
     session("file write data", 2, 1);
     failures();
+    wrapped();
+    encoding();
     DeleteFileA(FILE_NAME);
     ExitProcess(42);
 }

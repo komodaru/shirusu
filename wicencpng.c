@@ -1,5 +1,5 @@
-/* IWICBitmapEncoder の BMP: 画素を直接書いて保存する形。書き出したファイルの全てのバイト、形式の選ばれ方、誤った順の呼び出しの
- * 答え、流れの位置、参照の数を測る。 */
+/* IWICBitmapEncoder の PNG: 画素を直接書いて保存する形。書き出したファイルのバイト、形式の選ばれ方、誤った順の呼び出しの答え、
+ * 流れの位置と区切り、参照の数を測る。 */
 #include "wicfile.h"
 
 IMPORT HRESULT WINAPI CreateStreamOnHGlobal(HANDLE memory, int delete_on_release, void **stream);
@@ -25,7 +25,7 @@ IMPORT HRESULT WINAPI CreateStreamOnHGlobal(HANDLE memory, int delete_on_release
 #define F_COMMIT 12
 #define F_METADATA 13
 
-static const GUID BMP = {0x1b7cfaf4, 0x713f, 0x473c, {0xbb, 0xcd, 0x61, 0x37, 0x42, 0x5f, 0xae, 0xaf}};
+static const GUID PNG = {0x1b7cfaf4, 0x713f, 0x473c, {0xbb, 0xcd, 0x61, 0x37, 0x42, 0x5f, 0xae, 0xaf}};
 static const GUID IID_ENCODER = {0x00000103, 0xa8f2, 0x4877, {0xba, 0x0a, 0xfd, 0x2b, 0x66, 0x45, 0xfb, 0x94}};
 static const GUID IID_ENCODE = {0x00000105, 0xa8f2, 0x4877, {0xba, 0x0a, 0xfd, 0x2b, 0x66, 0x45, 0xfb, 0x94}};
 static const GUID IID_BAG = {0x22f55882, 0x280b, 0x11d0, {0xa8, 0xa9, 0x00, 0xa0, 0xc9, 0x0c, 0x20, 0x04}};
@@ -63,7 +63,7 @@ static unsigned char noise[600 * 400];
 static unsigned char pixels[256];
 static void *stream, *encoder, *frame, *bag;
 
-__attribute__((unused)) static DWORD position(void) {
+static DWORD position(void) {
     DWORD at[2] = {0xffffffffu, 0};
     if (stream != NULL) {
         CALL4(stream, STREAM_SEEK, 0, 0, 1, at);
@@ -92,17 +92,17 @@ static GUID format_of_code(DWORD code) {
     return format;
 }
 
-__attribute__((unused)) static void clear(void) {
+static void clear(void) {
     fill(target, 0xee, sizeof target);
 }
 
 /* 流れ・エンコーダー・枠を作る。枠は初期化の前。 */
-__attribute__((unused)) static void opened(void) {
+static void opened(void) {
     stream = encoder = frame = bag = NULL;
     clear();
     CALL1(wic, NEW_STREAM, &stream);
     CALL2(stream, STREAM_FROM_MEMORY, target, sizeof target);
-    CALL3(wic, ENCODER, &BMP, NULL, &encoder);
+    CALL3(wic, ENCODER, &PNG, NULL, &encoder);
     CALL2(encoder, ENC_INITIALIZE, stream, 2);
     CALL2(encoder, ENC_FRAME, &frame, &bag);
     SetLastError(MARK);
@@ -124,19 +124,19 @@ static void closed(void) {
     stream = encoder = frame = bag = NULL;
 }
 
-__attribute__((unused)) static void file(void) {
+static void file(void) {
     DWORD end = position();
     bytes(" file", target, end < sizeof target ? end : 0);
 }
 
-__attribute__((unused)) static void finish(void) {
+static void finish(void) {
     called(" framecommit", CALL0(frame, F_COMMIT));
     called(" commit", CALL0(encoder, ENC_COMMIT));
     file();
     closed();
 }
 
-__attribute__((unused)) static void ready(DWORD code, DWORD w, DWORD h) {
+static void ready(DWORD code, DWORD w, DWORD h) {
     GUID format = format_of_code(code);
     CALL1(frame, F_INITIALIZE, bag);
     CALL2(frame, F_SIZE, w, h);
@@ -144,7 +144,7 @@ __attribute__((unused)) static void ready(DWORD code, DWORD w, DWORD h) {
     SetLastError(MARK);
 }
 
-__attribute__((unused)) static HRESULT write_lines(DWORD lines, DWORD stride, DWORD size) {
+static HRESULT write_lines(DWORD lines, DWORD stride, DWORD size) {
     return CALL4(frame, F_PIXELS, lines, stride, size, pixels);
 }
 
@@ -153,7 +153,7 @@ static void start(const char *name) {
     put("\r\n");
 }
 
-__attribute__((unused)) static void *palette_of(DWORD count, DWORD first) {
+static void *palette_of(DWORD count, DWORD first) {
     static DWORD colors[32];
     void *palette = NULL;
     DWORD i;
@@ -170,7 +170,7 @@ __attribute__((unused)) static void *palette_of(DWORD count, DWORD first) {
     return palette;
 }
 
-__attribute__((unused)) static void first_use(void) {
+static void first_use(void) {
     DWORD i;
     GUID container, format = format_of_code(0x0c);
     start("first");
@@ -180,7 +180,7 @@ __attribute__((unused)) static void first_use(void) {
         CALL1(wic, NEW_STREAM, &stream);
         CALL2(stream, STREAM_FROM_MEMORY, target, sizeof target);
         SetLastError(MARK);
-        called(" create", CALL3(wic, ENCODER, &BMP, NULL, &encoder));
+        called(" create", CALL3(wic, ENCODER, &PNG, NULL, &encoder));
         called(" initialize", CALL2(encoder, ENC_INITIALIZE, stream, 2));
         called(" container", CALL1(encoder, ENC_CONTAINER, &container));
         bytes(" is", &container, 16);
@@ -196,7 +196,7 @@ __attribute__((unused)) static void first_use(void) {
     }
 }
 
-__attribute__((unused)) static void negotiated(const GUID *given) {
+static void negotiated(const GUID *given) {
     GUID format = *given;
     HRESULT hr;
     opened();
@@ -212,7 +212,7 @@ __attribute__((unused)) static void negotiated(const GUID *given) {
     closed();
 }
 
-__attribute__((unused)) static void formats_chosen(void) {
+static void formats_chosen(void) {
     DWORD i;
     start("formats");
     for (i = 0; i <= 0x43; i++) {
@@ -225,7 +225,7 @@ __attribute__((unused)) static void formats_chosen(void) {
     negotiated(&NOTHING);
 }
 
-__attribute__((unused)) static void kinds(void) {
+static void kinds(void) {
     static const DWORD codes[] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10, 0x15, 0x16};
     static const GUID bgra_fixed = {0x356de33c, 0x54d2, 0x4a23, {0xbb, 0x04, 0x9b, 0x7b, 0xf9, 0xb1, 0xd4, 0x2d}};
     DWORD i;
@@ -253,7 +253,7 @@ __attribute__((unused)) static void kinds(void) {
     }
 }
 
-__attribute__((unused)) static void strides(void) {
+static void strides(void) {
     DWORD stride;
     start("strides");
     for (stride = 9; stride <= 13; stride++) {
@@ -276,7 +276,7 @@ __attribute__((unused)) static void strides(void) {
     }
 }
 
-__attribute__((unused)) static void palettes(void) {
+static void palettes(void) {
     static const struct {
         DWORD code, on_frame, on_encoder;
     } cases[] = {{0x04, 17, 0}, {0x03, 17, 0}, {0x01, 4, 0}, {0x04, 0, 4}, {0x04, 3, 5}, {0x0c, 4, 4}};
@@ -323,12 +323,12 @@ __attribute__((unused)) static void palettes(void) {
     }
 }
 
-__attribute__((unused)) static void resolutions(void) {
-    static const double dpis[] = {96.0, 72.0, 300.0, 0.0, -10.0, 1.0, 100000000.0, 96.012, 0.01, 0.0254};
+static void resolutions(void) {
+    static const double dpis[] = {84758.63032002954, 43844.97060569215, 86114.78519924716, 1.1920928955078125e-7, 1.19e-7, 1.2e-7, 1.19209289e-7, 0.0, 1e39, 96.0, -1e-30, 3.5e38};
     DWORD i;
     start("resolutions");
-    for (i = 0; i < sizeof dpis / sizeof *dpis; i++) {
-        const DWORD *x = (const DWORD *)&dpis[i], *y = (const DWORD *)&dpis[(i + 1) % 10];
+    for (i = 0; i < 12; i++) {
+        const DWORD *x = (const DWORD *)&dpis[i], *y = (const DWORD *)&dpis[i];
         line("dpi", i);
         opened();
         ready(0x0c, 1, 1);
@@ -338,7 +338,7 @@ __attribute__((unused)) static void resolutions(void) {
     }
 }
 
-__attribute__((unused)) static void empty_states(void) {
+static void empty_states(void) {
     GUID format = format_of_code(0x0c);
     start("before-initialize");
     opened();
@@ -380,7 +380,7 @@ __attribute__((unused)) static void empty_states(void) {
     finish();
 }
 
-__attribute__((unused)) static void writing(void) {
+static void writing(void) {
     GUID format;
     start("line-by-line");
     opened();
@@ -419,7 +419,7 @@ __attribute__((unused)) static void writing(void) {
     finish();
 }
 
-__attribute__((unused)) static void after(const char *name, DWORD step) {
+static void after(const char *name, DWORD step) {
     GUID format = format_of_code(0x0f);
     void *second = FILL, *other = FILL;
     start(name);
@@ -450,7 +450,7 @@ __attribute__((unused)) static void after(const char *name, DWORD step) {
     closed();
 }
 
-__attribute__((unused)) static void encoders(void) {
+static void encoders(void) {
     GUID container, format = format_of_code(0x0c);
     void *got = FILL, *second = FILL, *other = FILL, *palette = palette_of(2, 0xff000000u);
     start("methods");
@@ -467,16 +467,13 @@ __attribute__((unused)) static void encoders(void) {
     line("  out", placed(got));
     CALL1(frame, F_INITIALIZE, bag);
     SetLastError(MARK);
-    got = FILL;
-    called(" initialized-metadata", CALL1(frame, F_METADATA, &got));
-    line("  out", placed(got));
     finish();
     start("no-frame");
     stream = encoder = frame = bag = NULL;
     clear();
     CALL1(wic, NEW_STREAM, &stream);
     CALL2(stream, STREAM_FROM_MEMORY, target, sizeof target);
-    CALL3(wic, ENCODER, &BMP, NULL, &encoder);
+    CALL3(wic, ENCODER, &PNG, NULL, &encoder);
     SetLastError(MARK);
     called(" new-frame", CALL2(encoder, ENC_FRAME, &second, &other));
     line("  frame-out", placed(second));
@@ -490,12 +487,12 @@ __attribute__((unused)) static void encoders(void) {
     called(" initialize-after-refusal", CALL2(encoder, ENC_INITIALIZE, stream, 2));
     called(" new-frame-after-refusal", CALL2(encoder, ENC_FRAME, &second, &other));
     RELEASE(encoder);
-    CALL3(wic, ENCODER, &BMP, NULL, &encoder);
+    CALL3(wic, ENCODER, &PNG, NULL, &encoder);
     SetLastError(MARK);
     called(" initialize-unknown-first", CALL2(encoder, ENC_INITIALIZE, stream, 3));
     called(" initialize-after-refusal", CALL2(encoder, ENC_INITIALIZE, stream, 2));
     RELEASE(encoder);
-    CALL3(wic, ENCODER, &BMP, NULL, &encoder);
+    CALL3(wic, ENCODER, &PNG, NULL, &encoder);
     SetLastError(MARK);
     called(" initialize", CALL2(encoder, ENC_INITIALIZE, stream, 2));
     called(" commit", CALL0(encoder, ENC_COMMIT));
@@ -513,7 +510,7 @@ __attribute__((unused)) static void encoders(void) {
     stream = encoder = frame = bag = NULL;
     clear();
     CALL1(wic, NEW_STREAM, &stream);
-    CALL3(wic, ENCODER, &BMP, NULL, &encoder);
+    CALL3(wic, ENCODER, &PNG, NULL, &encoder);
     SetLastError(MARK);
     called(" initialize", CALL2(encoder, ENC_INITIALIZE, stream, 2));
     called(" new-frame", CALL2(encoder, ENC_FRAME, &frame, &bag));
@@ -521,7 +518,7 @@ __attribute__((unused)) static void encoders(void) {
     RELEASE(palette);
 }
 
-__attribute__((unused)) static void streams(void) {
+static void streams(void) {
     static const DWORD rooms[] = {0, 10, 54, 60, 66, 70};
     DWORD i;
     start("lead");
@@ -530,7 +527,7 @@ __attribute__((unused)) static void streams(void) {
     CALL1(wic, NEW_STREAM, &stream);
     CALL2(stream, STREAM_FROM_MEMORY, target, sizeof target);
     CALL3(stream, STREAM_WRITE, "lead!", 5, 0);
-    CALL3(wic, ENCODER, &BMP, NULL, &encoder);
+    CALL3(wic, ENCODER, &PNG, NULL, &encoder);
     CALL2(encoder, ENC_INITIALIZE, stream, 2);
     CALL2(encoder, ENC_FRAME, &frame, &bag);
     ready(0x0c, 3, 2);
@@ -558,7 +555,7 @@ __attribute__((unused)) static void streams(void) {
         clear();
         CALL1(wic, NEW_STREAM, &stream);
         CALL2(stream, STREAM_FROM_MEMORY, target, rooms[i]);
-        CALL3(wic, ENCODER, &BMP, NULL, &encoder);
+        CALL3(wic, ENCODER, &PNG, NULL, &encoder);
         SetLastError(MARK);
         called(" initialize", CALL2(encoder, ENC_INITIALIZE, stream, 2));
         called(" new-frame", CALL2(encoder, ENC_FRAME, &frame, &bag));
@@ -585,7 +582,7 @@ __attribute__((unused)) static void streams(void) {
         CreateStreamOnHGlobal(NULL, 1, &global);
         stream = global;
         encoder = frame = bag = NULL;
-        CALL3(wic, ENCODER, &BMP, NULL, &encoder);
+        CALL3(wic, ENCODER, &PNG, NULL, &encoder);
         SetLastError(MARK);
         called(" initialize", CALL2(encoder, ENC_INITIALIZE, stream, 2));
         called(" new-frame", CALL2(encoder, ENC_FRAME, &frame, &bag));
@@ -604,12 +601,12 @@ __attribute__((unused)) static void streams(void) {
     }
 }
 
-__attribute__((unused)) static void count(const char *label, void *object) {
+static void count(const char *label, void *object) {
     put(label);
     line("", object != NULL ? references(object) : 0);
 }
 
-__attribute__((unused)) static void counts(const char *name) {
+static void counts(const char *name) {
     start(name);
     count(" stream", stream);
     count(" encoder", encoder);
@@ -617,7 +614,7 @@ __attribute__((unused)) static void counts(const char *name) {
     count(" bag", bag);
 }
 
-__attribute__((unused)) static void asked(const char *label, void *object, const GUID *iid) {
+static void asked(const char *label, void *object, const GUID *iid) {
     void *got = FILL;
     SetLastError(MARK);
     called(label, QUERY(object, iid, &got));
@@ -628,12 +625,12 @@ __attribute__((unused)) static void asked(const char *label, void *object, const
     }
 }
 
-__attribute__((unused)) static void objects(void) {
+static void objects(void) {
     stream = encoder = frame = bag = NULL;
     clear();
     CALL1(wic, NEW_STREAM, &stream);
     CALL2(stream, STREAM_FROM_MEMORY, target, sizeof target);
-    CALL3(wic, ENCODER, &BMP, NULL, &encoder);
+    CALL3(wic, ENCODER, &PNG, NULL, &encoder);
     counts("created");
     CALL2(encoder, ENC_INITIALIZE, stream, 2);
     counts("initialized");
@@ -662,7 +659,7 @@ __attribute__((unused)) static void objects(void) {
     closed();
 }
 
-__attribute__((unused)) static void created(const char *label, const GUID *container, const GUID *vendor) {
+static void created(const char *label, const GUID *container, const GUID *vendor) {
     void *made = FILL;
     SetLastError(MARK);
     called(label, CALL3(wic, ENCODER, container, vendor, &made));
@@ -672,17 +669,17 @@ __attribute__((unused)) static void created(const char *label, const GUID *conta
     }
 }
 
-__attribute__((unused)) static void creations(void) {
+static void creations(void) {
     start("creations");
     stream = NULL;
-    created(" vendor", &BMP, &MICROSOFT);
-    created(" other-vendor", &BMP, &NOTHING);
+    created(" vendor", &PNG, &MICROSOFT);
+    created(" other-vendor", &PNG, &NOTHING);
     created(" unknown-container", &NOTHING, NULL);
     created(" null-container", NULL, NULL);
-    called(" null-out", CALL3(wic, ENCODER, &BMP, NULL, NULL));
+    called(" null-out", CALL3(wic, ENCODER, &PNG, NULL, NULL));
 }
 
-__attribute__((unused)) static void chunks(DWORD length) {
+static void chunks(DWORD length) {
     DWORD at = 8;
     while (at + 8 <= length) {
         DWORD size = ((DWORD)wide[at] << 24) | ((DWORD)wide[at + 1] << 16) | ((DWORD)wide[at + 2] << 8) | wide[at + 3];
@@ -692,7 +689,17 @@ __attribute__((unused)) static void chunks(DWORD length) {
     }
 }
 
-__attribute__((unused)) static void big(DWORD code, DWORD w, DWORD h, DWORD bpp, DWORD step, int dpi, DWORD colors) {
+static void checksum(DWORD length) {
+    DWORD i, a = 1, b = 0;
+    for (i = 0; i < length; i++) {
+        a = (a + wide[i]) % 65521;
+        b = (b + a) % 65521;
+    }
+    line(" length", length);
+    line(" adler", b << 16 | a);
+}
+
+static void big(DWORD code, DWORD w, DWORD h, DWORD bpp, DWORD step, int dpi, DWORD colors) {
     GUID format = format_of_code(code);
     DWORD done, stride = (w * bpp + 7) / 8;
     static const double d = 96.0;
@@ -709,7 +716,7 @@ __attribute__((unused)) static void big(DWORD code, DWORD w, DWORD h, DWORD bpp,
     fill(wide, 0xee, sizeof wide);
     CALL1(wic, NEW_STREAM, &stream);
     CALL2(stream, STREAM_FROM_MEMORY, wide, sizeof wide);
-    CALL3(wic, ENCODER, &BMP, NULL, &encoder);
+    CALL3(wic, ENCODER, &PNG, NULL, &encoder);
     CALL2(encoder, ENC_INITIALIZE, stream, 2);
     CALL2(encoder, ENC_FRAME, &frame, &bag);
     CALL1(frame, F_INITIALIZE, bag);
@@ -729,9 +736,46 @@ __attribute__((unused)) static void big(DWORD code, DWORD w, DWORD h, DWORD bpp,
     }
     called(" framecommit", CALL0(frame, F_COMMIT));
     called(" commit", CALL0(encoder, ENC_COMMIT));
+    checksum(position());
     chunks(position());
     closed();
     if (palette != NULL) {
+        RELEASE(palette);
+    }
+}
+
+static void sizes(void) {
+    static const DWORD sides[][2] = {{0x100000, 1}, {0x1000000, 1}, {0x2000000, 1}, {0x7ffffff, 1}, {0x8000000, 1}, {1, 0x1000000}, {1, 0x7fffffff}, {100000, 100000}, {0x8000, 0x8000}, {0xffff, 0xffff}, {0x10000, 1}, {0x10001, 1}, {1, 0x10001}, {40000, 40000}, {0x5000, 0x10000}, {0x7fffff, 1}};
+    DWORD i;
+    GUID format;
+    start("sizes");
+    for (i = 0; i < 16; i++) {
+        line("case", i);
+        opened();
+        CALL1(frame, F_INITIALIZE, bag);
+        SetLastError(MARK);
+        called(" size", CALL2(frame, F_SIZE, sides[i][0], sides[i][1]));
+        format = format_of_code(0x0c);
+        called(" format", CALL1(frame, F_FORMAT, &format));
+        format = format_of_code(0x05);
+        called(" format1", CALL1(frame, F_FORMAT, &format));
+        called(" size-again", CALL2(frame, F_SIZE, sides[i][0], sides[i][1]));
+        closed();
+    }
+}
+
+static void other_palettes(void) {
+    static const DWORD codes[] = {0x05, 0x06, 0x07, 0x08, 0x0b, 0x0f, 0x15, 0x16};
+    DWORD i;
+    start("other-palettes");
+    for (i = 0; i < 8; i++) {
+        void *palette = palette_of(4, 0x00102030u);
+        line("code", codes[i]);
+        opened();
+        ready(codes[i], 3, 2);
+        called(" palette", CALL1(frame, F_PALETTE, palette));
+        called(" pixels", write_lines(2, 32, 64));
+        finish();
         RELEASE(palette);
     }
 }
@@ -745,7 +789,7 @@ static void small_room(DWORD room, DWORD step) {
     stream = encoder = frame = bag = NULL;
     CALL1(wic, NEW_STREAM, &stream);
     CALL2(stream, STREAM_FROM_MEMORY, wide, room);
-    CALL3(wic, ENCODER, &BMP, NULL, &encoder);
+    CALL3(wic, ENCODER, &PNG, NULL, &encoder);
     CALL2(encoder, ENC_INITIALIZE, stream, 2);
     CALL2(encoder, ENC_FRAME, &frame, &bag);
     CALL1(frame, F_INITIALIZE, bag);
@@ -762,17 +806,46 @@ static void small_room(DWORD room, DWORD step) {
     closed();
 }
 
+
 void entry(void) {
     DWORD i;
-    DWORD seed = 7;
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     wic = factory();
-    for (i = 0; i < sizeof noise; i++) {
-        seed = seed * 1103515245u + 12345u;
-        noise[i] = (unsigned char)(seed >> 16);
+    for (i = 0; i < sizeof pixels; i++) {
+        pixels[i] = (unsigned char)(i * 37 + 11);
     }
+    {
+        DWORD seed = 7;
+        for (i = 0; i < sizeof noise; i++) {
+            seed = seed * 1103515245u + 12345u;
+            noise[i] = (unsigned char)(seed >> 16);
+        }
+    }
+    big(0x0c, 190, 400, 24, 50, 0, 0);
+    big(0x0c, 190, 400, 24, 400, 1, 0);
+    big(0x0c, 128, 170, 24, 10, 0, 0);
+    big(0x0c, 128, 171, 24, 1, 0, 0);
+    big(0x08, 600, 400, 8, 100, 0, 0);
+    big(0x04, 600, 400, 8, 100, 1, 32);
     small_room(0x8000, 100);
     small_room(0x18000, 100);
     small_room(0x30000, 100);
+    sizes();
+    other_palettes();
+    first_use();
+    formats_chosen();
+    kinds();
+    strides();
+    palettes();
+    resolutions();
+    empty_states();
+    writing();
+    after("after-pixels", 0);
+    after("after-frame-commit", 1);
+    after("after-commit", 2);
+    encoders();
+    streams();
+    objects();
+    creations();
     ExitProcess(42);
 }

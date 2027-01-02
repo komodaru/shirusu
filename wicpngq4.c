@@ -218,7 +218,7 @@ void entry(void) {
     one_frame();
     finish();
     begin("multi-byte", &writer);
-    set(writer, " m", L"/tEXt/{str=A}", 31, (DWORD)L"a\x00ff\x0100\xd83d\xde00b", 0);
+    set(writer, " m", L"/tEXt/{str=A}", 31, (DWORD)L"a\x00ff" L"\x0100\xd83d\xde00" L"b", 0);
     one_frame();
     finish();
     begin("after", &writer);

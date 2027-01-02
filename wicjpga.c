@@ -198,7 +198,7 @@ static void one(DWORD code, DWORD w, DWORD h, DWORD bpp, int pattern) {
     finish();
 }
 
-static void formats(void) {
+static void chosen_formats(void) {
     DWORD c;
     for (c = 0x01; c <= 0x30; c++) {
         GUID format = format_of_code(c);
@@ -219,7 +219,7 @@ void entry(void) {
     DWORD p;
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     wic = factory();
-    formats();
+    chosen_formats();
     for (p = 0; p < 3; p++) {
         one(0x0c, 8, 8, 24, p);
         one(0x0c, 16, 16, 24, p);

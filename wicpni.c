@@ -34,6 +34,13 @@ static void pattern(DWORD kind, DWORD stride, DWORD height) {
             } else if (kind == 6) {
                 v = noise() & 1;
             }
+            if (kind == 7) {
+                v = noise() % 5;
+            } else if (kind == 8) {
+                v = noise() % 6;
+            } else if (kind == 9) {
+                v = noise() % 7;
+            }
             pixels[y * stride + x] = v;
         }
     }
@@ -70,7 +77,7 @@ static void save(const char *label, DWORD code, DWORD w, DWORD h, DWORD bits, DW
     show(" commit", CALL0(encoder, 11));
     CALL4(stream, STREAM_SEEK, 0, 0, 1, at);
     line(" length", at[0]);
-    bytes(" file", target, at[0] > 60000 ? 60000 : at[0]);
+    bytes(" file", target, at[0] > 100000 ? 100000 : at[0]);
     RELEASE(bag);
     RELEASE(frame);
     RELEASE(encoder);
@@ -81,9 +88,9 @@ void entry(void) {
     DWORD kind;
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     wic = factory();
-    save("four", 0x08, 300, 100, 8, 4);
-    save("sixteen", 0x08, 300, 100, 8, 5);
-    save("two", 0x08, 300, 100, 8, 6);
+    save("five", 0x08, 400, 150, 8, 7);
+    save("six", 0x08, 400, 150, 8, 8);
+    save("seven", 0x08, 400, 150, 8, 9);
     (void)kind;
     ExitProcess(42);
 }

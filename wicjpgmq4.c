@@ -210,7 +210,7 @@ void entry(void) {
         void *writer = NULL;
         void *bitmap = NULL;
         GUID bgr = format_of_code(0x0c);
-        CALL6(wic, 18, 4, 4, &bgr, 12, 48, noise, &bitmap);
+        ((HRESULT (WINAPI *)(void *, UINT, UINT, const GUID *, UINT, UINT, const void *, void **))(*(void ***)wic)[18])(wic, 4, 4, &bgr, 12, 48, noise, &bitmap);
         begin("source", &writer);
         set(writer, " c", L"/com/TextEntry", 30, (DWORD)"src", 0);
         called(" source", CALL2(frame, F_SOURCE, bitmap, NULL));

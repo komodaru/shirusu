@@ -344,6 +344,15 @@ void entry(void) {
     set(writer, " m", L"/tEXt/{str=A}", 31, (DWORD)L"a\x00ff" L"\x0100\xd83d\xde00" L"b", 0);
     one_frame();
     finish();
+    begin("codepage", &writer);
+    set(writer, " m", L"/tEXt/{str=A}", 31, (DWORD)L"\x20ac\x0081\x0080\x2019\x2212\xff21\x0152\x2264\x221e\x3000", 0);
+    one_frame();
+    finish();
+    begin("itxt-empty", &writer);
+    set(writer, " k", L"/iTXt/Keyword", 30, (DWORD)"K", 0);
+    set(writer, " t", L"/iTXt/TextEntry", 31, (DWORD)L"", 0);
+    one_frame();
+    finish();
     begin("plain-name", &writer);
     set(writer, " t", L"/tEXt/Title", 30, (DWORD)"x", 0);
     set(writer, " u", L"/[1]tEXt/{wstr=W}", 30, (DWORD)"y", 0);

@@ -70,7 +70,7 @@ static void save(const char *label, DWORD code, DWORD w, DWORD h, DWORD bits, DW
             }
         }
         CALL1(wic, NEW_PALETTE, &palette);
-        CALL2(palette, 6, colors, n);
+        CALL2(palette, 4, colors, n);
         show(" palette", CALL1(frame, 8, palette));
     }
     put(" is ");

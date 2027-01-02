@@ -105,23 +105,32 @@ static void *source_of(DWORD code, DWORD w, DWORD h, DWORD bits, void *palette) 
     return made;
 }
 
-static DWORD got[256];
+static unsigned char out8[1024];
 
 static void written_from(const char *name, DWORD code, DWORD bits, DWORD w, DWORD h, void *source_palette, void *global, void *local) {
     void *source = source_of(code, w, h, bits, source_palette);
-    DWORD transparent;
-    (void)global;
-    (void)local;
+    static const DWORD DITHERS[] = {0, 4};
+    GUID index8 = format_of_code(0x04);
+    DWORD i;
     start(name);
-    for (transparent = 0; transparent < 2; transparent++) {
-        void *palette = NULL;
-        DWORD count = 0;
-        CALL1(wic, NEW_PALETTE_SLOT, &palette);
-        line("transparent", transparent);
-        called(" from", CALL3(palette, 5, source, 256, transparent));
-        CALL3(palette, 9, 256, got, &count);
-        bytes(" colors", (const unsigned char *)got, count * 4);
-        RELEASE(palette);
+    for (i = 0; i < 2; i++) {
+        void *palette = local != NULL ? local : global;
+        void *made = NULL, *converter = NULL;
+        if (palette == NULL) {
+            CALL1(wic, NEW_PALETTE_SLOT, &made);
+            CALL3(made, 5, source, 256, code == 0x0f);
+            palette = made;
+        }
+        CALL1(wic, 10, &converter);
+        line("dither", DITHERS[i]);
+        called(" initialize", CALL7(converter, 8, source, &index8, DITHERS[i], palette, 0, 0, 0));
+        fill(out8, 0xee, sizeof out8);
+        called(" copy", CALL4(converter, 7, NULL, w, w * h, out8));
+        bytes(" pixels", out8, w * h);
+        RELEASE(converter);
+        if (made != NULL) {
+            RELEASE(made);
+        }
     }
     RELEASE(source);
 }

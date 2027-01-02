@@ -1,4 +1,4 @@
-/* 灰色の絵を索引の BMP に WriteSource で書き出す。作られるパレット、分けた呼び出し、矩形を測る。 */
+/* WriteSource に 32bppRGB・RGBA・PRGBA と 48・64 ビット、アルファだけの絵を渡した書き出し。 */
 #include "wicfile.h"
 
 IMPORT HRESULT WINAPI CreateStreamOnHGlobal(HANDLE memory, int delete_on_release, void **stream);
@@ -59,6 +59,8 @@ static GUID format_of_code(DWORD code) {
     return format;
 }
 
+static const GUID PNG = {0x1b7cfaf4, 0x713f, 0x473c, {0xbb, 0xcd, 0x61, 0x37, 0x42, 0x5f, 0xae, 0xaf}};
+static const GUID JPG = {0x19e4a5aa, 0x5662, 0x4fc5, {0xa0, 0xc0, 0x17, 0x58, 0x02, 0x8e, 0x10, 0x57}};
 static const GUID *container = &BMP;
 
 static void clear(void) {
@@ -112,15 +114,6 @@ static void start(const char *name) {
 
 static unsigned char samples[1024];
 
-/* 大きさ w x h、形式 code の WIC のビットマップ。dpi が 0 でなければ解像度を決める。 */
-static void *bitmap_of(DWORD code, DWORD w, DWORD h, DWORD bits) {
-    GUID format = format_of_code(code);
-    DWORD stride = (w * bits + 7) / 8;
-    void *made = NULL;
-    CALL7(wic, NEW_BITMAP_MEMORY, w, h, &format, stride, stride * h, samples, &made);
-    return made;
-}
-
 static void source_written(void *source, const int *rect) {
     SetLastError(MARK);
     called(" source", CALL2(frame, F_SOURCE, source, rect));
@@ -140,34 +133,43 @@ static void framed(DWORD set, DWORD code, DWORD fw, DWORD fh) {
     SetLastError(MARK);
 }
 
-static void run(const char *name, void *source, DWORD code, const int *first, const int *second) {
-    container = &BMP;
+static void run(const char *name, void *source, DWORD which, DWORD code) {
+    static const GUID *const CONTAINERS[] = {&BMP, &PNG, &JPG};
+    container = CONTAINERS[which];
     start(name);
+    line("container", which);
     line("to", code);
     framed(code == 0 ? 0 : 2, code, 0, 0);
-    source_written(source, first);
-    if (second != NULL) {
-        source_written(source, second);
-    }
+    source_written(source, NULL);
     finish();
 }
 
-static void every(const char *name, DWORD code, DWORD bits, DWORD depth) {
-    static const int top[] = {0, 0, 5, 1}, rest[] = {0, 1, 5, 2};
-    void *source = bitmap_of(code, 5, 3, bits);
-    run(name, source, 0, NULL, NULL);
-    run(name, source, depth, NULL, NULL);
-    run(name, source, 0x04, NULL, NULL);
-    run(name, source, 0, top, rest);
-    run(name, source, 0, rest, NULL);
+static const GUID RGB32 = {0xd98c6b95, 0x3efe, 0x47d6, {0xbb, 0x25, 0xeb, 0x17, 0x48, 0xab, 0x0c, 0xf1}};
+static const GUID RGBA32 = {0xf5c7ad2d, 0x6a8d, 0x43dd, {0xa7, 0xa8, 0xa2, 0x99, 0x35, 0x26, 0x1a, 0xe9}};
+static const GUID PRGBA32 = {0x3cc4a650, 0xa527, 0x4d37, {0xa9, 0x16, 0x31, 0x42, 0xc7, 0xeb, 0xed, 0xba}};
+static const GUID ALPHA8 = {0xe6cd0116, 0xeeba, 0x4161, {0xaa, 0x85, 0x27, 0xdd, 0x9f, 0xb3, 0xa8, 0x95}};
+
+static void every(const char *name, const GUID *format, DWORD bits) {
+    static const DWORD TARGETS[] = {0, 0x0c, 0x0f};
+    DWORD stride = 3 * bits / 8;
+    void *source = NULL;
+    DWORD i, j;
+    CALL7(wic, NEW_BITMAP_MEMORY, 3, 2, format, stride, stride * 2, samples, &source);
+    line(name, source != NULL);
+    if (source == NULL) {
+        return;
+    }
+    for (i = 0; i < 3; i++) {
+        for (j = 0; j < (i == 2 ? 2u : 3u); j++) {
+            run(name, source, i, TARGETS[j]);
+        }
+    }
     RELEASE(source);
 }
 
-static void filled(unsigned char value) {
-    DWORD i;
-    for (i = 0; i < sizeof samples; i++) {
-        samples[i] = value;
-    }
+static void common(const char *name, DWORD code, DWORD bits) {
+    GUID format = format_of_code(code);
+    every(name, &format, bits);
 }
 
 void entry(void) {
@@ -177,17 +179,13 @@ void entry(void) {
     for (i = 0; i < sizeof samples; i++) {
         samples[i] = (unsigned char)(i * 53 + 7);
     }
-    every("black-white", 0x05, 1, 0x01);
-    every("gray2", 0x06, 2, 0x03);
-    every("gray4", 0x07, 4, 0x03);
-    for (i = 0; i < sizeof samples; i++) {
-        samples[i] = (unsigned char)(~(i * 53 + 7));
-    }
-    every("black-white-inverted", 0x05, 1, 0x01);
-    filled(0xff);
-    every("black-white-white", 0x05, 1, 0x01);
-    filled(0x55);
-    every("gray2-one", 0x06, 2, 0x03);
+    every("rgb32", &RGB32, 32);
+    every("rgba32", &RGBA32, 32);
+    every("prgba32", &PRGBA32, 32);
+    every("alpha8", &ALPHA8, 8);
+    common("rgb48", 0x15, 48);
+    common("rgba64", 0x16, 64);
+    common("cmyk32", 0x1c, 32);
     RELEASE(wic);
     ExitProcess(42);
 }
